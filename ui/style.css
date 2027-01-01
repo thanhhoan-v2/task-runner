@@ -324,11 +324,25 @@
 
   summary { width: fit-content; font-weight: var(--fw-medium); cursor: pointer; }
   details > .steps { margin-top: 12px; }
-  .log { display: grid; gap: 8px; margin-top: 12px; }
-  .log li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; font-size: var(--fs-sm); }
-  .log .markdown { gap: 8px; }
-  .log li > span { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .log .tool span:last-child, .log .error span:last-child { font: var(--fs-xs)/1.6 var(--mono); }
+  .log { display: grid; gap: 2px; margin-top: 16px; font-size: var(--fs-sm); }
+  .log li { min-width: 0; }
+  .log .markdown { gap: 8px; margin: 14px 0 6px; font-size: var(--fs-md); }
+  .log li:first-child .markdown { margin-top: 0; }
+  .step { display: flex; align-items: center; gap: 10px; width: auto; min-height: 24px; color: var(--text-2); font-weight: var(--fw-regular); }
+  .step::before { content: ''; flex: none; width: 6px; height: 6px; }
+  summary.step::before { border: solid var(--text-2); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+  details[open] > summary.step::before { transform: rotate(45deg); }
+  .step i { flex: none; align-self: flex-end; width: 3px; margin-bottom: 5px; background: var(--control); }
+  .step i.edit { height: 14px; background: var(--text); }
+  .step i.command { height: 10px; }
+  .step i.read { height: 7px; }
+  .step i.refused { height: 6px; margin-bottom: 11px; background: var(--error); }
+  .step .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step > .num, .step > .error { flex: none; font-size: var(--fs-xs); }
+  .log pre { max-height: 240px; margin: 4px 0 8px 29px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-block); background: var(--subtle); font: var(--fs-xs)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; }
+  @media (hover: hover) and (pointer: fine) {
+    summary.step:hover { color: var(--text); }
+  }
 
   @media (max-width: 900px) {
     #root { height: auto; }
@@ -343,13 +357,12 @@
     .flow .back, .flow.unchecked .back { grid-column: auto; height: auto; margin: 0; border: 0; }
     .flow .back button { position: static; height: 100%; transform: none; }
     .top, .banner, .panel-body > header, .panel-body > footer, .scroll { padding-inline: 16px; }
-    .log li { grid-template-columns: minmax(0, 1fr); gap: 0; }
   }
   @media (max-height: 700px) {
     .panel-body > footer { max-height: 45dvh; overflow-y: auto; }
   }
   @media (pointer: coarse) {
-    button:not([data-slot='input-group-button']), .switch, .check, input:not([type='checkbox']) { min-height: 44px; }
+    button:not([data-slot='input-group-button']), .switch, .check, summary.step, input:not([type='checkbox']) { min-height: 44px; }
     input, textarea { font-size: var(--fs-lg); }
   }
   @media (prefers-reduced-motion: reduce) {

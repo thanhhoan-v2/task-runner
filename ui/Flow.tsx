@@ -121,7 +121,7 @@ function AgentNode({ task, next, arrival, onOpen }: AgentProps) {
       <span className="row">
         <strong>{task.title}</strong>
         <span className="now grow">
-          {task.checking ? 'A second agent is checking the changes' : task.activity && `${task.activity.label}: ${task.activity.text}`}
+          {task.checking ? 'A second agent is checking the changes' : task.activity}
         </span>
         {task.startedAt && <Elapsed since={task.startedAt} />}
       </span>

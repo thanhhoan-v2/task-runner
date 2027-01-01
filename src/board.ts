@@ -4,7 +4,7 @@ import { countFiles, diffOf } from './changes.ts'
 import { messageOf, UserError } from './errors.ts'
 import { proposeLessons } from './learn.ts'
 import { type LogEntry, readLog } from './log.ts'
-import { type Step, stepOf } from './steps.ts'
+import { headline, type Step, stepOf } from './steps.ts'
 import { approve, claimNext, discard, execute, recoverInterrupted, sendBack } from './runner.ts'
 import { listRepos, readBranch, type RepoInfo } from './repos.ts'
 import type { Lesson, Run, Store, Task } from './store.ts'
@@ -17,7 +17,7 @@ export type TaskSummary = Task & {
   concerns: number | null
   checking: boolean
   learning: boolean
-  activity: LogEntry | null
+  activity: string | null
   steps: Step[]
 }
 export type BoardState = { autoRun: boolean; checksWork: boolean; tasks: TaskSummary[]; lessons: Lesson[] }
@@ -66,7 +66,7 @@ export class Board {
       concerns: task.status === 'review' && last?.review && 'findings' in last.review ? last.review.findings.length : null,
       checking,
       learning: this.learning.has(task.id) && runs.some((r) => r.note),
-      activity: checking ? null : (log.at(-1) ?? null),
+      activity: checking || !log.length ? null : headline(log.at(-1)!),
       steps: log.map(stepOf),
     }
   }

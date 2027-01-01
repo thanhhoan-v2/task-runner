@@ -136,7 +136,7 @@ test('stopping a task ends the agent and marks it failed', async () => {
   board.start(id)
   await vi.waitFor(() => expect(store.latestRun(id)?.session_id).toBeTruthy(), 5000)
   await vi.waitFor(async () =>
-    expect((await board.state()).tasks[0]?.activity).toEqual({ kind: 'tool', label: 'Bash', text: 'pnpm typecheck' }),
+    expect((await board.state()).tasks[0]?.activity).toBe('pnpm typecheck'),
   )
   const { pid } = store.latestRun(id)!
   board.stop(id)
@@ -187,16 +187,39 @@ test('cards say how many files a finished task changed, also after another round
   expect(await count(unchanged)).toBe(1)
 })
 
-test('the log shows messages, tool calls and refusals, and skips broken lines', () => {
-  const line = (type: string, content: unknown[]) => JSON.stringify({ type, message: { content } })
+test('long output keeps its exit code and its end, where the reason is', () => {
   const raw = [
-    line('assistant', [{ type: 'text', text: 'Looking' }, { type: 'tool_use', name: 'Bash', input: { command: 'git status' } }]),
-    line('user', [{ type: 'tool_result', is_error: true, content: 'denied. IMPORTANT: You *may* attempt to use other tools' }, { type: 'tool_result', content: 'fine' }]),
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'pnpm test' } }] } }),
+    JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: `Exit code 1\n${'passing\n'.repeat(1000)}1 test failed` }] } }),
+  ].join('\n')
+  expect(parseLog(raw)).toMatchObject([{ problem: { output: expect.stringMatching(/^Exit code 1\n\.\.\.\n[^]{1,2000}1 test failed$/) } }])
+})
+
+test('the log names each step in plain words and marks the ones that were refused or failed', () => {
+  const line = (type: string, content: unknown[]) => JSON.stringify({ type, message: { content } })
+  const use = (id: string, name: string, input: object) => ({ type: 'tool_use', id, name, input })
+  const refusal = 'Permission to use Bash has been denied. IMPORTANT: You *may* attempt to use other tools'
+  const raw = [
+    JSON.stringify({ type: 'system', subtype: 'init', cwd: '/w/task-1' }),
+    line('assistant', [
+      { type: 'text', text: 'Looking' },
+      use('a', 'Bash', { command: 'cd /w/task-1 && cat /w/task-1/src/a.ts', description: 'Read the page' }),
+      use('b', 'Read', { file_path: '/w/task-1/src/b.ts' }),
+      use('c', 'Bash', { command: 'pnpm test' }),
+      use('d', 'Read', { file_path: '/elsewhere/deep/notes/style.md' }),
+    ]),
+    line('user', [
+      { type: 'tool_result', tool_use_id: 'a', is_error: true, content: refusal },
+      { type: 'tool_result', tool_use_id: 'b', content: 'fine' },
+      { type: 'tool_result', tool_use_id: 'c', is_error: true, content: 'Exit code 1\n/w/task-1/src/b.ts is wrong' },
+    ]),
     '{"type":"assis',
   ].join('\n')
   expect(parseLog(raw)).toEqual([
-    { kind: 'text', label: 'Claude', text: 'Looking' },
-    { kind: 'tool', label: 'Bash', text: 'git status' },
-    { kind: 'error', label: 'Refused or failed', text: 'denied.' },
+    { kind: 'text', text: 'Looking' },
+    { kind: 'tool', tool: 'Bash', title: 'Read the page', command: 'cat src/a.ts', problem: { kind: 'refused', output: 'Permission to use Bash has been denied.' } },
+    { kind: 'tool', tool: 'Read', title: 'src/b.ts', command: null, problem: null },
+    { kind: 'tool', tool: 'Bash', title: 'pnpm test', command: 'pnpm test', problem: { kind: 'failed', output: 'Exit code 1\nsrc/b.ts is wrong' } },
+    { kind: 'tool', tool: 'Read', title: 'notes/style.md', command: null, problem: null },
   ])
 })

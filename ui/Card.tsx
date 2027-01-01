@@ -18,9 +18,7 @@ export function Card({ task, canRun, onOpen }: Props) {
       {task.note && <p className="dim clamp">Your note: {task.note}</p>}
       {task.checking && <p className="dim clamp">A second agent is checking the changes</p>}
       {task.activity && (
-        <p className="dim clamp">
-          {task.activity.label}: {task.activity.text}
-        </p>
+        <p className="dim clamp">{task.activity}</p>
       )}
       <div className="meta">
         <span className="num">#{task.id}</span>

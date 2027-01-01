@@ -38,6 +38,7 @@ Geist for text and Geist Mono for code, branches and diffs. Pretendard, when ins
 - **Board:** four columns that scroll on their own. Below 900px they stack and the page scrolls.
 - **Diagram:** `Flow.tsx`, above the board. Tasks travel To do, Running, Check, Review, Done; the way back runs through Lessons. Review turns solid when something waits, and is the only filled thing on the board. Below 900px only Running, Review and Lessons stay.
 - **Steps:** `Steps.tsx` draws one bar per agent step. Height tells the kind, edits are solid, and refused steps are red and float off the line. The legend below gives the counts.
+- **Activity:** `Log.tsx`. What the agent says is body text; each step is one grey line in plain words with its bar from the diagram. The command and any error output are folded under the line, and problems say "Refused" or "Failed".
 - **Lessons:** a panel like the task panel. Suggestions come first, then kept lessons by repo.
 - **Card:** the whole card opens the task. `Run` sits above that click area and only appears on waiting tasks. Review cards have a stronger edge.
 - **Task panel:** a native `<dialog>` on the right, 860px at most. Header, scrolling content, and a footer with the actions.

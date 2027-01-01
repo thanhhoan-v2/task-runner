@@ -5,6 +5,7 @@ import { post, useAction, useTaskDetail } from './api.ts'
 import { Diff } from './Diff.tsx'
 import { Cost, Elapsed } from './Figures.tsx'
 import { LessonItem } from './LessonItem.tsx'
+import { Log } from './Log.tsx'
 import { Panel } from './Panel.tsx'
 import { Prose } from './Prose.tsx'
 import { Steps } from './Steps.tsx'
@@ -47,7 +48,7 @@ export function TaskPanel({ id, version, running, lessons, onClose }: Props) {
   const task = detail?.task
   const lastRun = detail?.runs.at(-1)
   const madeNoChanges = task?.status === 'review' && detail?.diff === ''
-  const log = detail?.log.filter((entry) => entry.text !== lastRun?.result) ?? []
+  const log = detail?.log.filter((entry) => entry.kind === 'tool' || entry.text !== lastRun?.result) ?? []
   const sendBack = async () => {
     if (await act('send-back', { note, lesson })) {
       setNote('')
@@ -150,14 +151,7 @@ export function TaskPanel({ id, version, running, lessons, onClose }: Props) {
               <details key={task.status} open={task.status === 'running' || task.status === 'failed'}>
                 <summary>Activity <span className="dim num">{log.length}</span></summary>
                 <Steps steps={log.map(stepOf)} />
-                <ol className="log">
-                  {log.map((entry, i) => (
-                    <li key={i} className={entry.kind}>
-                      <span className="dim">{entry.label}</span>
-                      {entry.kind === 'text' ? <Prose text={entry.text} /> : <span>{entry.text}</span>}
-                    </li>
-                  ))}
-                </ol>
+                <Log entries={log} />
               </details>
             )}
           </div>
