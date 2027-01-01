@@ -1,38 +1,25 @@
-import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { type Config, parseConfig } from '../src/config.ts'
 import { diff } from '../src/git.ts'
 import { runNext } from '../src/runner.ts'
 import { Store } from '../src/store.ts'
+import { createSandbox, type Sandbox } from './helpers.ts'
 
-const FAKE_CLAUDE = join(import.meta.dirname, 'fake-claude.mjs')
-
-let dir: string
+let box: Sandbox
 let config: Config
 let store: Store
-const git = (...args: string[]) => execFileSync('git', args, { cwd: config.repo, encoding: 'utf8' })
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'task-runner-'))
-  const repo = join(dir, 'repo')
-  mkdirSync(repo)
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo })
-  chmodSync(FAKE_CLAUDE, 0o755)
-  config = parseConfig({ repo, claudeBin: FAKE_CLAUDE }, join(dir, 'home'))
-  git('config', 'user.name', 'Test')
-  git('config', 'user.email', 'test@example.com')
-  writeFileSync(join(repo, 'a.txt'), 'original\n')
-  git('add', '-A')
-  git('commit', '-qm', 'first')
+  box = createSandbox()
+  config = box.config
   store = new Store(config.home)
 })
 
 afterEach(() => {
   store.close()
-  rmSync(dir, { recursive: true, force: true })
+  box.remove()
 })
 
 async function runTask(title: string) {
@@ -53,9 +40,9 @@ test('a finished task waits in review with its diff, cost, session and log', asy
 
 test('the main checkout and branch stay untouched, including uncommitted edits', async () => {
   writeFileSync(join(config.repo, 'a.txt'), 'my unsaved work\n')
-  const head = git('rev-parse', 'HEAD')
+  const head = box.git('rev-parse', 'HEAD')
   await runTask('COMMIT')
-  expect(git('rev-parse', 'HEAD')).toBe(head)
+  expect(box.git('rev-parse', 'HEAD')).toBe(head)
   expect(readFileSync(join(config.repo, 'a.txt'), 'utf8')).toBe('my unsaved work\n')
 })
 
@@ -85,7 +72,7 @@ test('a crash without a result fails the task with the exit code and stderr', as
 })
 
 test('a missing claude command fails the task instead of leaving it running', async () => {
-  config = { ...config, claudeBin: join(dir, 'nope') }
+  config = { ...config, claudeBin: join(box.dir, 'nope') }
   const { task, run } = await runTask('COMMIT')
   expect(task.status).toBe('failed')
   expect(run.error).toContain('ENOENT')
@@ -110,9 +97,9 @@ test('tasks run in order, a chosen task can jump ahead, and an empty list runs n
 })
 
 test('bad config is rejected with the field name', () => {
-  expect(() => parseConfig({ repo: '/does/not/exist' }, dir)).toThrow('"repo"')
-  expect(() => parseConfig({ repo: config.repo, maxBudgetUsd: 0 }, dir)).toThrow('"maxBudgetUsd"')
-  expect(() => parseConfig({ repo: config.repo, allowedCommands: 'ls' }, dir)).toThrow('"allowedCommands"')
+  expect(() => parseConfig({ repo: '/does/not/exist' }, box.dir)).toThrow('"repo"')
+  expect(() => parseConfig({ repo: config.repo, maxBudgetUsd: 0 }, box.dir)).toThrow('"maxBudgetUsd"')
+  expect(() => parseConfig({ repo: config.repo, allowedCommands: 'ls' }, box.dir)).toThrow('"allowedCommands"')
 })
 
 test('a task needs a title', () => {

@@ -1,0 +1,137 @@
+import type { Config } from './config.ts'
+import { currentBranch, diff } from './git.ts'
+import { type LogEntry, readLog } from './log.ts'
+import { approve, claimNext, discard, execute, recoverInterrupted, sendBack } from './runner.ts'
+import type { Run, Store, Task } from './store.ts'
+import { UserError } from './errors.ts'
+
+export type TaskSummary = Task & {
+  costUsd: number | null
+  startedAt: string | null
+  error: string | null
+}
+export type BoardState = { repo: string; branch: string; autoRun: boolean; tasks: TaskSummary[] }
+export type TaskDetail = { task: TaskSummary; runs: Run[]; diff: string | null; log: LogEntry[] }
+
+// Claude reports a resumed session's cost as a running total that includes its earlier runs.
+export function totalCost(runs: Run[]): number | null {
+  const perSession = new Map<string, number>()
+  for (const { session_id, cost_usd } of runs) {
+    if (session_id && cost_usd !== null) perSession.set(session_id, Math.max(cost_usd, perSession.get(session_id) ?? 0))
+  }
+  return perSession.size ? perSession.values().reduce((a, b) => a + b, 0) : null
+}
+
+export class Board {
+  private config: Config
+  private store: Store
+  private onChange: () => void
+  private autoRun = false
+  private active: { taskId: number; abort: AbortController; done: Promise<void> } | undefined
+
+  constructor(config: Config, store: Store, onChange: () => void) {
+    this.config = config
+    this.store = store
+    this.onChange = onChange
+    recoverInterrupted(store)
+  }
+
+  private summary(task: Task): TaskSummary {
+    const runs = this.store.runs(task.id)
+    return {
+      ...task,
+      costUsd: totalCost(runs),
+      startedAt: runs.at(-1)?.started_at ?? null,
+      error: task.status === 'failed' ? (runs.at(-1)?.error ?? null) : null,
+    }
+  }
+
+  async state(): Promise<BoardState> {
+    return {
+      repo: this.config.repo,
+      branch: await currentBranch(this.config.repo),
+      autoRun: this.autoRun,
+      tasks: this.store.tasks().map((t) => this.summary(t)),
+    }
+  }
+
+  async detail(id: number): Promise<TaskDetail | undefined> {
+    const task = this.store.task(id)
+    if (!task) return undefined
+    const runs = this.store.runs(id)
+    return { task: this.summary(task), runs, diff: await this.diffOf(task, runs.at(-1)), log: readLog(runs.at(-1)?.log_path) }
+  }
+
+  private async diffOf(task: Task, run: Run | undefined): Promise<string | null> {
+    if (task.merge_commit) return diff(this.config.repo, `${task.merge_commit}^`, task.merge_commit)
+    if (task.status === 'done') return ''
+    if (task.status !== 'review' || !run?.base_commit || !run.branch) return null
+    return diff(this.config.repo, run.base_commit, run.branch)
+  }
+
+  add(title: string, details: string): Task {
+    const task = this.store.addTask(title, details)
+    this.continueQueue()
+    this.onChange()
+    return task
+  }
+
+  start(id?: number): boolean {
+    const claimed = claimNext(this.store, id)
+    if (!claimed) return false
+    const abort = new AbortController()
+    const done = execute(this.config, this.store, claimed, { signal: abort.signal, onLog: this.onChange }).then((task) => {
+      this.active = undefined
+      if (task.status === 'failed') this.autoRun = false
+      this.continueQueue()
+      this.onChange()
+    })
+    this.active = { taskId: claimed.task.id, abort, done }
+    this.onChange()
+    return true
+  }
+
+  setAutoRun(on: boolean): void {
+    this.autoRun = on
+    this.continueQueue()
+    this.onChange()
+  }
+
+  continueQueue(): void {
+    if (this.autoRun && !this.isBusy()) this.start()
+  }
+
+  private isBusy = () => this.store.tasks().some((t) => t.status === 'running')
+
+  stop(id: number): void {
+    if (this.active?.taskId !== id) throw new UserError('This task was not started from the board, so stop it where it was started')
+    this.active.abort.abort()
+  }
+
+  async approve(id: number): Promise<void> {
+    await approve(this.config, this.store, id)
+    this.onChange()
+  }
+
+  sendBack(id: number, note: string): void {
+    sendBack(this.store, id, note)
+    if (!this.isBusy()) this.start(id)
+    this.onChange()
+  }
+
+  moveToTop(id: number): void {
+    this.store.moveToTop(id)
+    this.onChange()
+  }
+
+  async discard(id: number): Promise<void> {
+    await discard(this.config, this.store, id)
+    this.onChange()
+  }
+
+  async shutDown(): Promise<void> {
+    this.autoRun = false
+    this.active?.abort.abort()
+    await this.active?.done
+  }
+}

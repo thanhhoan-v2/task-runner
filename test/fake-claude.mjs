@@ -1,16 +1,26 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
 const prompt = readFileSync(0, 'utf8')
-const emit = (event) => console.log(JSON.stringify(event))
-const result = (fields) =>
-  emit({ type: 'result', is_error: false, result: 'did it', total_cost_usd: 0.12, session_id: 'session-1', ...fields })
+const resumed = process.argv[process.argv.indexOf('--resume') + 1]
+const isResumed = process.argv.includes('--resume')
+const session_id = isResumed ? resumed : 'session-1'
+const emit = (event) => console.log(JSON.stringify({ session_id, ...event }))
+const result = (fields) => emit({ type: 'result', is_error: false, result: 'did it', total_cost_usd: 0.12, ...fields })
+const commit = (message) => {
+  execFileSync('git', ['add', '-A'])
+  execFileSync('git', ['commit', '-qm', message])
+}
 
 emit({ type: 'system', subtype: 'init' })
-if (prompt.includes('COMMIT')) {
+if (isResumed) {
+  appendFileSync('a.txt', `note: ${prompt}\n`)
+  commit('fix: follow the note')
+  result({ result: `resumed with: ${prompt}`, total_cost_usd: 0.2 })
+} else if (prompt.includes('COMMIT')) {
   writeFileSync('a.txt', 'changed\n')
-  execFileSync('git', ['commit', '-qam', 'fix: change a'])
+  commit('fix: change a')
   result()
 } else if (prompt.includes('LEFTOVER')) {
   writeFileSync('new.txt', 'new\n')
@@ -24,4 +34,6 @@ if (prompt.includes('COMMIT')) {
   process.exitCode = 7
 } else if (prompt.includes('SLOW')) {
   setTimeout(() => result(), 1500)
+} else if (prompt.includes('HANG')) {
+  setInterval(() => {}, 1000)
 }

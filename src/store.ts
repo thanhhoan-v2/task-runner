@@ -1,14 +1,25 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { UserError } from './errors.ts'
 
 export type TaskStatus = 'todo' | 'running' | 'review' | 'failed' | 'done'
 
-export type Task = { id: number; title: string; details: string; status: TaskStatus; created_at: string }
+export type Task = {
+  id: number
+  title: string
+  details: string
+  status: TaskStatus
+  note: string | null
+  merge_commit: string | null
+  created_at: string
+}
 
 export type Run = {
   id: number
   task_id: number
+  note: string | null
+  runner: string | null
   pid: number | null
   branch: string | null
   base_commit: string | null
@@ -22,10 +33,12 @@ export type Run = {
   finished_at: string | null
 }
 
+export type Claimed = { task: Task; run: Run }
+
 type RunFields = Partial<Omit<Run, 'id' | 'task_id' | 'started_at'>>
 
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS tasks (
+const MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
     details TEXT NOT NULL,
@@ -39,8 +52,13 @@ const SCHEMA = `
     pid INTEGER, branch TEXT, base_commit TEXT, worktree TEXT, log_path TEXT,
     session_id TEXT, cost_usd REAL, result TEXT, error TEXT,
     started_at TEXT NOT NULL, finished_at TEXT
-  );
-`
+  );`,
+  `ALTER TABLE tasks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tasks ADD COLUMN note TEXT;
+  ALTER TABLE tasks ADD COLUMN merge_commit TEXT;
+  ALTER TABLE runs ADD COLUMN note TEXT;
+  ALTER TABLE runs ADD COLUMN runner TEXT;`,
+]
 
 export class Store {
   private db: DatabaseSync
@@ -49,53 +67,66 @@ export class Store {
     mkdirSync(home, { recursive: true })
     this.db = new DatabaseSync(join(home, 'tasks.db'))
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;')
-    this.db.exec(SCHEMA)
+    this.transaction(() => {
+      const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
+      for (const sql of MIGRATIONS.slice(version)) this.db.exec(sql)
+      this.db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
+    })
+  }
+
+  private transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const value = work()
+      this.db.exec('COMMIT')
+      return value
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  externalVersion(): number {
+    return (this.db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version
   }
 
   addTask(title: string, details = ''): Task {
-    if (!title.trim()) throw new Error('A task needs a title')
+    if (!title.trim()) throw new UserError('A task needs a title')
     return this.db
       .prepare('INSERT INTO tasks (title, details, created_at) VALUES (?, ?, ?) RETURNING *')
-      .get(title.trim(), details, new Date().toISOString()) as Task
+      .get(title.trim(), details.trim(), new Date().toISOString()) as Task
   }
 
   tasks(): Task[] {
-    return this.db.prepare('SELECT * FROM tasks ORDER BY id').all() as Task[]
+    return this.db.prepare('SELECT * FROM tasks ORDER BY position, id').all() as Task[]
   }
 
   task(id: number): Task | undefined {
     return this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Task | undefined
   }
 
-  latestRun(taskId: number): Run | undefined {
-    return this.db.prepare('SELECT * FROM runs WHERE task_id = ? ORDER BY id DESC LIMIT 1').get(taskId) as
-      | Run
-      | undefined
+  runs(taskId: number): Run[] {
+    return this.db.prepare('SELECT * FROM runs WHERE task_id = ? ORDER BY id').all(taskId) as Run[]
   }
 
-  claim(id?: number): { task: Task; run: Run } | undefined {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
+  latestRun(taskId: number): Run | undefined {
+    return this.runs(taskId).at(-1)
+  }
+
+  claim(runner: string, id?: number): Claimed | undefined {
+    return this.transaction(() => {
       const running = this.db.prepare("SELECT id FROM tasks WHERE status = 'running'").get() as { id: number } | undefined
-      if (running) throw new Error(`Task ${running.id} is already running`)
-      const task = this.db
-        .prepare(
-          `UPDATE tasks SET status = 'running'
-           WHERE id = (SELECT id FROM tasks WHERE status = 'todo' AND (?1 IS NULL OR id = ?1) ORDER BY id LIMIT 1)
-           RETURNING *`,
-        )
+      if (running) throw new UserError(`Task ${running.id} is already running`)
+      const next = this.db
+        .prepare("SELECT * FROM tasks WHERE status = 'todo' AND (?1 IS NULL OR id = ?1) ORDER BY position, id LIMIT 1")
         .get(id ?? null) as Task | undefined
-      const run =
-        task &&
-        (this.db
-          .prepare('INSERT INTO runs (task_id, started_at) VALUES (?, ?) RETURNING *')
-          .get(task.id, new Date().toISOString()) as Run)
-      this.db.exec('COMMIT')
-      return task && run && { task, run }
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+      if (!next) return undefined
+      this.db.prepare("UPDATE tasks SET status = 'running', note = NULL WHERE id = ?").run(next.id)
+      const run = this.db
+        .prepare('INSERT INTO runs (task_id, note, runner, started_at) VALUES (?, ?, ?, ?) RETURNING *')
+        .get(next.id, next.note, runner, new Date().toISOString()) as Run
+      return { task: { ...next, status: 'running', note: null }, run }
+    })
   }
 
   updateRun(id: number, fields: RunFields): void {
@@ -106,15 +137,33 @@ export class Store {
   }
 
   finish(run: Run, status: 'review' | 'failed', fields: RunFields): void {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
+    this.transaction(() => {
       this.updateRun(run.id, { ...fields, finished_at: new Date().toISOString() })
       this.db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run(status, run.task_id)
-      this.db.exec('COMMIT')
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+    })
+  }
+
+  requeue(id: number, note: string | null): void {
+    this.db
+      .prepare(
+        "UPDATE tasks SET status = 'todo', note = ?, position = (SELECT MIN(position) FROM tasks) - 1 WHERE id = ? AND status IN ('review', 'failed')",
+      )
+      .run(note, id)
+  }
+
+  moveToTop(id: number): void {
+    this.db.prepare('UPDATE tasks SET position = (SELECT MIN(position) FROM tasks) - 1 WHERE id = ?').run(id)
+  }
+
+  markDone(id: number, mergeCommit: string | null): void {
+    this.db.prepare("UPDATE tasks SET status = 'done', merge_commit = ? WHERE id = ?").run(mergeCommit, id)
+  }
+
+  deleteTask(id: number): void {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM runs WHERE task_id = ?').run(id)
+      this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+    })
   }
 
   close(): void {

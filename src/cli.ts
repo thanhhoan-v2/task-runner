@@ -1,4 +1,5 @@
 import { loadConfig } from './config.ts'
+import { messageOf } from './errors.ts'
 import { diff } from './git.ts'
 import { runNext } from './runner.ts'
 import { Store } from './store.ts'
@@ -7,7 +8,9 @@ const USAGE = `Usage:
   pnpm start add "<title>" ["<details>"]   add a task
   pnpm start list                          show all tasks
   pnpm start run [id]                      run the next task, or this one
-  pnpm start show <id>                     show the result and diff`
+  pnpm start show <id>                     show the result and diff
+
+Use the web board to approve, send back or discard: pnpm board`
 
 function parseId(value: string | undefined): number {
   const id = Number(value)
@@ -44,7 +47,10 @@ async function main([command, ...args]: string[]): Promise<void> {
     } else if (command === 'list') {
       for (const t of store.tasks()) console.log(`#${t.id} [${t.status}] ${t.title}`)
     } else if (command === 'run') {
-      const task = await runNext(config, store, args[0] === undefined ? undefined : parseId(args[0]))
+      const abort = new AbortController()
+      process.once('SIGINT', () => abort.abort())
+      process.once('SIGTERM', () => abort.abort())
+      const task = await runNext(config, store, args[0] === undefined ? undefined : parseId(args[0]), { signal: abort.signal })
       if (!task) throw new Error(args[0] ? `Task ${args[0]} is not in todo` : 'Nothing to run')
       await show(task.id)
       if (task.status === 'failed') process.exitCode = 1
@@ -57,6 +63,6 @@ async function main([command, ...args]: string[]): Promise<void> {
 }
 
 main(process.argv.slice(2)).catch((error) => {
-  console.error(error instanceof Error ? error.message : error)
+  console.error(messageOf(error))
   process.exitCode = 1
 })

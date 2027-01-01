@@ -1,10 +1,17 @@
 {
   "compilerOptions": {
     "target": "ESNext",
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "jsx": "react-jsx",
     "types": [
-      "node"
+      "node",
+      "vite/client"
     ],
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -16,6 +23,9 @@
   },
   "include": [
     "src",
-    "test/*.ts"
+    "ui",
+    "e2e",
+    "test/*.ts",
+    "*.config.ts"
   ]
 }

@@ -3,9 +3,19 @@ import { createWriteStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { finished } from 'node:stream/promises'
 import type { Config } from './config.ts'
-import type { Task } from './store.ts'
 
-export type AgentResult = { ok: boolean; text: string; costUsd: number | null; sessionId: string | null }
+export type AgentResult = { ok: boolean; text: string; costUsd: number | null }
+
+export type AgentJob = {
+  prompt: string
+  worktree: string
+  logPath: string
+  resume: string | null
+  signal?: AbortSignal
+  onStart: (pid: number) => void
+  onSession: (sessionId: string) => void
+  onLog?: () => void
+}
 
 const UNATTENDED = `You are running unattended on one task, in a git worktree made for it.
 - Nobody can answer questions. If a decision is needed that changes the outcome, stop and say what it is.
@@ -16,12 +26,13 @@ const UNATTENDED = `You are running unattended on one task, in a git worktree ma
 
 const GIT_COMMANDS = ['git status *', 'git diff *', 'git log *', 'git show *', 'git grep *', 'git add *', 'git commit *']
 
-export function agentArgs(config: Config, worktree: string): string[] {
+export function agentArgs(config: Config, worktree: string, resume: string | null): string[] {
   const commands = [...GIT_COMMANDS, ...config.allowedCommands].map((c) => `Bash(${c})`)
   return [
     '--print',
     '--output-format', 'stream-json',
     '--verbose',
+    ...(resume ? ['--resume', resume] : []),
     '--model', config.model,
     '--max-budget-usd', String(config.maxBudgetUsd),
     '--setting-sources', 'project',
@@ -42,64 +53,63 @@ function agentEnv(): NodeJS.ProcessEnv {
   )
 }
 
-export async function runAgent(
-  config: Config,
-  task: Task,
-  worktree: string,
-  logPath: string,
-  onStart: (pid: number) => void,
-): Promise<AgentResult> {
-  const child = spawn(config.claudeBin, agentArgs(config, worktree), { cwd: worktree, env: agentEnv() })
-  const log = createWriteStream(logPath)
+export async function runAgent(config: Config, job: AgentJob): Promise<AgentResult> {
+  const child = spawn(config.claudeBin, agentArgs(config, job.worktree, job.resume), {
+    cwd: job.worktree,
+    env: agentEnv(),
+  })
+  const log = createWriteStream(job.logPath)
   const exited = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
     child.once('error', reject)
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
-  if (child.pid) onStart(child.pid)
+  if (child.pid) job.onStart(child.pid)
 
   const stop = () => child.kill('SIGTERM')
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
+  job.signal?.addEventListener('abort', stop, { once: true })
 
   let stderr = ''
   child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-4000)))
   child.stdin.on('error', () => {})
-  child.stdin.end([task.title, task.details].filter(Boolean).join('\n\n'))
+  child.stdin.end(job.prompt)
 
   let result: AgentResult | undefined
-  const lines = createInterface({ input: child.stdout })
-  lines.on('line', (line) => {
+  let sessionId: string | undefined
+  createInterface({ input: child.stdout }).on('line', (line) => {
     log.write(line + '\n')
-    result = parseResult(line) ?? result
+    const event = parseEvent(line)
+    if (typeof event?.session_id === 'string' && event.session_id !== sessionId) {
+      sessionId = event.session_id
+      job.onSession(sessionId)
+    }
+    if (event?.type === 'result') result = toResult(event)
+    job.onLog?.()
   })
 
   try {
     const { code, signal } = await exited
+    if (job.signal?.aborted) throw new Error('Stopped')
     if (signal) throw new Error(`Agent stopped by ${signal}`)
     if (!result) throw new Error(`Agent exited with code ${code} and no result. ${stderr.trim()}`.trim())
     return { ...result, ok: result.ok && code === 0 }
   } finally {
-    process.off('SIGINT', stop)
-    process.off('SIGTERM', stop)
+    job.signal?.removeEventListener('abort', stop)
     log.end()
     await finished(log)
   }
 }
 
-export function parseResult(line: string): AgentResult | undefined {
-  let event: unknown
+export function parseEvent(line: string): Record<string, unknown> | undefined {
   try {
-    event = JSON.parse(line)
+    const event: unknown = JSON.parse(line)
+    return typeof event === 'object' && event !== null ? (event as Record<string, unknown>) : undefined
   } catch {
     return undefined
   }
-  if (typeof event !== 'object' || event === null) return undefined
-  const e = event as Record<string, unknown>
-  if (e.type !== 'result') return undefined
-  return {
-    ok: e.is_error === false,
-    text: typeof e.result === 'string' ? e.result : String(e.subtype ?? 'no result text'),
-    costUsd: typeof e.total_cost_usd === 'number' ? e.total_cost_usd : null,
-    sessionId: typeof e.session_id === 'string' ? e.session_id : null,
-  }
 }
+
+const toResult = (event: Record<string, unknown>): AgentResult => ({
+  ok: event.is_error === false,
+  text: typeof event.result === 'string' ? event.result : String(event.subtype ?? 'no result text'),
+  costUsd: typeof event.total_cost_usd === 'number' ? event.total_cost_usd : null,
+})
