@@ -16,6 +16,7 @@ export function Card({ task, canRun, onOpen }: Props) {
       </button>
       {task.error && <p className="error clamp">{task.error}</p>}
       {task.note && <p className="dim clamp">Your note: {task.note}</p>}
+      {task.checking && <p className="dim clamp">A second agent is checking the changes</p>}
       {task.activity && (
         <p className="dim clamp">
           {task.activity.label}: {task.activity.text}
@@ -27,6 +28,7 @@ export function Card({ task, canRun, onOpen }: Props) {
         {task.status === 'failed' && <span className="error">Failed</span>}
         {task.status === 'running' && task.startedAt && <Elapsed since={task.startedAt} />}
         {task.filesChanged !== null && <Outcome files={task.filesChanged} />}
+        {task.concerns !== null && (task.concerns ? <strong>{task.concerns === 1 ? '1 concern' : `${task.concerns} concerns`}</strong> : <span>No concerns</span>)}
         <Cost usd={task.costUsd} />
         {task.status === 'todo' && (
           <button

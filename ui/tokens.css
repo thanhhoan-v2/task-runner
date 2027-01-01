@@ -36,6 +36,11 @@
   --dur-press: 100ms;
   --dur-fast: 150ms;
   --dur-panel: 180ms;
+  --dur-trip: 600ms;
+
+  --flow-link: clamp(24px, 3.3vw, 48px);
+  --flow-stop: clamp(80px, 7.2vw, 104px);
+  --flow-review: clamp(88px, 8.9vw, 128px);
 }
 
 /* shadcn/ui components read these names; each one points at a token above. */

@@ -1,4 +1,7 @@
 const MAX_LINES = 4000
+const FOLD_LINES = 400
+
+const countOf = (files: { body: string[] }[], sign: string) => files.reduce((sum, f) => sum + f.body.filter((l) => l.startsWith(sign)).length, 0)
 
 const kindOf = (line: string) =>
   line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : ''
@@ -23,15 +26,23 @@ export function Diff({ text }: { text: string }) {
   const files = text.split(/^(?=diff --git )/m).map(parseFile)
   return (
     <div className="diff">
+      {files.length > 1 && (
+        <p className="meta">
+          <span>{files.length} files</span>
+          <span className="plus-count num">+{countOf(files, '+')}</span>
+          <span className="minus-count num">-{countOf(files, '-')}</span>
+        </p>
+      )}
       {files.map((file, i) => (
-        <section key={i}>
-          <h4>
+        <details key={i} open={file.body.length <= FOLD_LINES}>
+          <summary>
             <span>{file.name}</span>
             {file.label && <span className="dim">{file.label}</span>}
+            {file.body.length > FOLD_LINES && <span className="dim">{file.body.length} lines</span>}
             <span className="grow" />
-            <span className="plus-count num">+{file.body.filter((l) => l.startsWith('+')).length}</span>
-            <span className="minus-count num">-{file.body.filter((l) => l.startsWith('-')).length}</span>
-          </h4>
+            <span className="plus-count num">+{countOf([file], '+')}</span>
+            <span className="minus-count num">-{countOf([file], '-')}</span>
+          </summary>
           <pre tabIndex={0} aria-label={`Changes in ${file.name}`}>
             <code>
               {file.body.slice(0, MAX_LINES).map((line, n) => (
@@ -43,7 +54,7 @@ export function Diff({ text }: { text: string }) {
               {file.body.length === 0 && <span className="hunk">No text changes to show</span>}
             </code>
           </pre>
-        </section>
+        </details>
       ))}
     </div>
   )
