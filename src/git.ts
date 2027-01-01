@@ -27,6 +27,9 @@ export async function commitLeftovers(worktree: string, title: string): Promise<
 
 export const diff = (repo: string, from: string, to: string) => git(repo, 'diff', from, to, '--')
 
+export const countChangedFiles = async (repo: string, from: string, to: string) =>
+  listPaths(await git(repo, 'diff', '--name-only', '-z', from, to, '--')).length
+
 const listPaths = (output: string) => output.split('\0').filter(Boolean)
 
 async function squashMessage(repo: string, base: string, branch: string, title: string): Promise<string> {

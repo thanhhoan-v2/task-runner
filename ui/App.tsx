@@ -8,10 +8,10 @@ import { TaskPanel } from './TaskPanel.tsx'
 type Column = { title: string; empty: string; holds: (t: TaskSummary) => boolean }
 
 const COLUMNS: Column[] = [
-  { title: 'To do', empty: 'Add a task to get started.', holds: (t) => t.status === 'todo' },
-  { title: 'Running', empty: 'Nothing is running.', holds: (t) => t.status === 'running' },
-  { title: 'Review', empty: 'Finished tasks wait here for you.', holds: (t) => t.status === 'review' || t.status === 'failed' },
-  { title: 'Done', empty: 'Approved tasks end up here.', holds: (t) => t.status === 'done' },
+  { title: 'To do', empty: 'No tasks waiting.', holds: (t) => t.status === 'todo' },
+  { title: 'Running', empty: 'Run a task to see its progress here.', holds: (t) => t.status === 'running' },
+  { title: 'Review', empty: 'Finished work waits here for your decision.', holds: (t) => t.status === 'review' || t.status === 'failed' },
+  { title: 'Done', empty: 'Approved tasks are kept here.', holds: (t) => t.status === 'done' },
 ]
 
 export function App() {
@@ -23,13 +23,11 @@ export function App() {
 
   const running = state.tasks.some((t) => t.status === 'running')
   const recentRepos = [...new Set(state.tasks.toSorted((a, b) => b.id - a.id).map((t) => t.repo))].slice(0, 5)
-  const waiting = state.tasks.some((t) => t.status === 'todo')
 
   return (
     <>
       <header className="top">
         <h1>Task board</h1>
-        <div className="row">
           <label className="switch">
             <input
               type="checkbox"
@@ -40,15 +38,6 @@ export function App() {
             />
             Run the whole list
           </label>
-          <button
-            type="button"
-            className="primary"
-            disabled={busy || running || !waiting}
-            onClick={() => run(() => post(`/api/tasks/${state.tasks.find((t) => t.status === 'todo')!.id}/start`))}
-          >
-            Run next task
-          </button>
-        </div>
       </header>
 
       {!online && <p className="banner" role="alert">Lost the connection to the server. Start it again with: pnpm board</p>}
@@ -68,7 +57,7 @@ export function App() {
                 <ul>
                   {tasks.map((t) => (
                     <li key={t.id}>
-                      <Card task={t} onOpen={() => setOpenId(t.id)} />
+                      <Card task={t} canRun={!running} onOpen={() => setOpenId(t.id)} />
                     </li>
                   ))}
                 </ul>

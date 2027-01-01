@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { post, useAction, useTaskDetail } from './api.ts'
 import { Diff } from './Diff.tsx'
 import { Cost, Elapsed } from './Figures.tsx'
+import { Prose } from './Prose.tsx'
 
 const STATUS = { todo: 'To do', running: 'Running', review: 'Waiting for your review', failed: 'Failed', done: 'Done' }
 
@@ -25,6 +26,11 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
 
   const task = detail?.task
   const lastRun = detail?.runs.at(-1)
+  const madeNoChanges = task?.status === 'review' && detail?.diff === ''
+  const log = detail?.log.filter((entry) => entry.text !== lastRun?.result) ?? []
+  const sendBack = async () => {
+    if (await act('send-back', { note })) setNote('')
+  }
   const notes = detail?.runs.flatMap((r) => r.note ?? []) ?? []
 
   return (
@@ -42,7 +48,7 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
               <p className="meta">
                 <span className="num">#{task.id}</span>
                 <span>{task.repo.split('/').pop()}</span>
-                <span className={task.status === 'failed' ? 'error' : ''}>{STATUS[task.status]}</span>
+                <span className={task.status === 'failed' ? 'error' : ''}>{madeNoChanges ? 'No changes, waiting for your reply' : STATUS[task.status]}</span>
                 {task.status === 'running' && task.startedAt && <Elapsed since={task.startedAt} />}
                 <Cost usd={task.costUsd} />
               </p>
@@ -70,24 +76,24 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
             {task.error && <p className="prose error">{task.error}</p>}
             {(task.status === 'review' || task.status === 'done') && lastRun?.result && (
               <section>
-                <h3>Summary</h3>
-                <p className="prose">{lastRun.result}</p>
+                <h3>{madeNoChanges ? 'Reply from the agent' : 'Summary'}</h3>
+                <Prose text={lastRun.result} />
               </section>
             )}
-            {detail.diff !== null && (
+            {detail.diff && (
               <section>
                 <h3>Changes</h3>
                 <Diff text={detail.diff} />
               </section>
             )}
-            {detail.log.length > 0 && (
+            {log.length > 0 && (
               <details key={task.status} open={task.status === 'running' || task.status === 'failed'}>
-                <summary>Activity ({detail.log.length})</summary>
+                <summary>Activity <span className="dim num">{log.length}</span></summary>
                 <ol className="log">
-                  {detail.log.map((entry, i) => (
+                  {log.map((entry, i) => (
                     <li key={i} className={entry.kind}>
                       <span className="dim">{entry.label}</span>
-                      <span>{entry.text}</span>
+                      {entry.kind === 'text' ? <Prose text={entry.text} /> : <span>{entry.text}</span>}
                     </li>
                   ))}
                 </ol>
@@ -100,8 +106,18 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
               {error && <p className="error prose" role="alert">{error}</p>}
               {(task.status === 'review' || task.status === 'failed') && (
                 <>
-                  <label htmlFor="note">{task.status === 'review' ? 'What should change' : 'Note for the retry (optional)'}</label>
-                  <textarea id="note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+                  <label htmlFor="note">
+                    {task.status === 'failed' ? 'Note for the retry (optional)' : madeNoChanges ? 'Your reply' : 'What should change'}
+                  </label>
+                  <textarea
+                    id="note"
+                    rows={madeNoChanges ? 3 : 2}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && note.trim() && !busy) sendBack()
+                    }}
+                  />
                 </>
               )}
               <div className="row">
@@ -127,18 +143,25 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
                   </button>
                 )}
                 {task.status === 'failed' && (
-                  <button type="button" className="primary" disabled={busy} onClick={() => act('send-back', { note }).then((ok) => ok && setNote(''))}>
+                  <button type="button" className="primary" disabled={busy} onClick={sendBack}>
                     Try again
                   </button>
                 )}
                 {task.status === 'review' && (
                   <>
-                    <button type="button" disabled={busy || !note.trim()} onClick={() => act('send-back', { note }).then((ok) => ok && setNote(''))}>
-                      Send back
+                    {madeNoChanges && (
+                      <button type="button" disabled={busy} onClick={() => act('approve')}>
+                        Mark as done
+                      </button>
+                    )}
+                    <button type="button" className={madeNoChanges ? 'primary' : ''} disabled={busy || !note.trim()} onClick={sendBack}>
+                      {madeNoChanges ? 'Send reply' : 'Send back'}
                     </button>
-                    <button type="button" className="primary" disabled={busy} onClick={() => act('approve')}>
-                      {detail.diff ? `Approve and merge into ${detail.branch ?? 'the checkout'}` : 'Mark as done'}
-                    </button>
+                    {!madeNoChanges && (
+                      <button type="button" className="primary" disabled={busy} onClick={() => act('approve')}>
+                        Approve and merge into {detail.branch ?? 'the checkout'}
+                      </button>
+                    )}
                   </>
                 )}
               </div>

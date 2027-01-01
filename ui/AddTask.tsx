@@ -44,7 +44,7 @@ export function AddTask({ recentRepos }: { recentRepos: string[] }) {
         <>
           <label htmlFor="details">Details and how to tell it is done</label>
           <textarea id="details" rows={4} value={details} onChange={(e) => setDetails(e.target.value)} />
-          <button type="submit" disabled={busy || !title.trim()}>
+          <button type="submit" className="primary" disabled={busy || !title.trim()}>
             Add task
           </button>
         </>

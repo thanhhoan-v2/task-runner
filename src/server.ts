@@ -76,7 +76,7 @@ export async function startServer(config: Config, port: number): Promise<{ serve
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     if (req.method === 'GET') {
-      if (path === '/api/state') return sendJson(res, 200, board.state())
+      if (path === '/api/state') return sendJson(res, 200, await board.state())
       if (path === '/api/repos') return sendJson(res, 200, board.repos())
       if (path === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })

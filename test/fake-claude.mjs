@@ -26,7 +26,7 @@ if (isResumed) {
   writeFileSync('new.txt', 'new\n')
   result()
 } else if (prompt.includes('NO-CHANGE')) {
-  result({ result: 'nothing to do' })
+  result({ result: prompt.includes('ASK') ? '**Which screen:** pick one\n1. `plans`\n2. reports\n\n> Paste this' : 'nothing to do' })
 } else if (prompt.includes('REPORT-ERROR')) {
   result({ is_error: true, result: 'over budget' })
 } else if (prompt.includes('CRASH')) {
@@ -35,5 +35,6 @@ if (isResumed) {
 } else if (prompt.includes('SLOW')) {
   setTimeout(() => result(), 1500)
 } else if (prompt.includes('HANG')) {
+  emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'pnpm typecheck' } }] } })
   setInterval(() => {}, 1000)
 }

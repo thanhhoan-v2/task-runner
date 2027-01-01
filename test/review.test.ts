@@ -97,7 +97,7 @@ test('sending back gives the note to the same agent in the same worktree, and ap
   expect((await runNext(box.config, store))?.status).toBe('review')
   const second = store.latestRun(id)!
   expect(second).toMatchObject({ session_id: first.session_id, worktree: first.worktree, result: 'resumed with: use fewer words' })
-  const { tasks } = new Board(box.config, store, () => {}).state()
+  const { tasks } = await new Board(box.config, store, () => {}).state()
   expect(tasks[0]?.costUsd).toBe(0.2)
   await approve(store, id)
   expect(read('a.txt')).toBe('changed\nnote: use fewer words\n')
@@ -134,6 +134,9 @@ test('stopping a task ends the agent and marks it failed', async () => {
   const { id } = store.addTask(box.config.repo, 'HANG')
   board.start(id)
   await vi.waitFor(() => expect(store.latestRun(id)?.session_id).toBeTruthy(), 5000)
+  await vi.waitFor(async () =>
+    expect((await board.state()).tasks[0]?.activity).toEqual({ kind: 'tool', label: 'Bash', text: 'pnpm typecheck' }),
+  )
   const { pid } = store.latestRun(id)!
   board.stop(id)
   await vi.waitFor(() => expect(store.task(id)?.status).toBe('failed'), 5000)
@@ -147,7 +150,7 @@ test('running the whole list continues after success and pauses after a failure'
   board.setAutoRun(true)
   await vi.waitFor(() => expect(store.task(ids[1]!)?.status).toBe('failed'), 5000)
   expect(ids.map((id) => store.task(id)?.status)).toEqual(['review', 'failed', 'todo'])
-  await vi.waitFor(() => expect(board.state().autoRun).toBe(false))
+  await vi.waitFor(async () => expect((await board.state()).autoRun).toBe(false))
 })
 
 test('a database from the first version is upgraded with its tasks', () => {
@@ -166,16 +169,27 @@ test('a database from the first version is upgraded with its tasks', () => {
   upgraded.close()
 })
 
+test('cards say how many files a finished task changed, also after another round', async () => {
+  const board = new Board(box.config, store, () => {})
+  const changed = await inReview('LEFTOVER')
+  const unchanged = await inReview('NO-CHANGE')
+  const count = async (id: number) => (await board.state()).tasks.find((t) => t.id === id)?.filesChanged
+  expect([await count(changed), await count(unchanged)]).toEqual([1, 0])
+  sendBack(store, unchanged, 'the plans page')
+  await runNext(box.config, store)
+  expect(await count(unchanged)).toBe(1)
+})
+
 test('the log shows messages, tool calls and refusals, and skips broken lines', () => {
   const line = (type: string, content: unknown[]) => JSON.stringify({ type, message: { content } })
   const raw = [
     line('assistant', [{ type: 'text', text: 'Looking' }, { type: 'tool_use', name: 'Bash', input: { command: 'git status' } }]),
-    line('user', [{ type: 'tool_result', is_error: true, content: 'denied' }, { type: 'tool_result', content: 'fine' }]),
+    line('user', [{ type: 'tool_result', is_error: true, content: 'denied. IMPORTANT: You *may* attempt to use other tools' }, { type: 'tool_result', content: 'fine' }]),
     '{"type":"assis',
   ].join('\n')
   expect(parseLog(raw)).toEqual([
     { kind: 'text', label: 'Claude', text: 'Looking' },
     { kind: 'tool', label: 'Bash', text: 'git status' },
-    { kind: 'error', label: 'Refused or failed', text: 'denied' },
+    { kind: 'error', label: 'Refused or failed', text: 'denied.' },
   ])
 })

@@ -20,6 +20,9 @@ const textOf = (content: unknown) =>
       ? (content as Block[]).map((b) => b.text ?? '').join('\n')
       : ''
 
+// Claude Code appends advice for the agent to every refusal; it says nothing to a reader.
+const withoutAdvice = (text: string) => text.replace(/ IMPORTANT: You \*may\* attempt[^]*$/, '')
+
 export function parseLog(raw: string): LogEntry[] {
   return raw.split('\n').flatMap((line): LogEntry[] => {
     const event = parseEvent(line)
@@ -32,7 +35,7 @@ export function parseLog(raw: string): LogEntry[] {
     if (event?.type === 'user')
       return blocksOf(event)
         .filter((b) => b.type === 'tool_result' && b.is_error)
-        .map((b) => ({ kind: 'error', label: 'Refused or failed', text: textOf(b.content).slice(0, 2000) }))
+        .map((b) => ({ kind: 'error', label: 'Refused or failed', text: withoutAdvice(textOf(b.content)).slice(0, 2000) }))
     return []
   })
 }

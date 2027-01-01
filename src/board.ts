@@ -1,6 +1,6 @@
 import type { Config } from './config.ts'
 import { UserError } from './errors.ts'
-import { diff } from './git.ts'
+import { countChangedFiles, diff } from './git.ts'
 import { type LogEntry, readLog } from './log.ts'
 import { approve, claimNext, discard, execute, recoverInterrupted, sendBack } from './runner.ts'
 import { listRepos, readBranch, type RepoInfo } from './repos.ts'
@@ -10,6 +10,8 @@ export type TaskSummary = Task & {
   costUsd: number | null
   startedAt: string | null
   error: string | null
+  filesChanged: number | null
+  activity: LogEntry | null
 }
 export type BoardState = { autoRun: boolean; tasks: TaskSummary[] }
 export type RepoChoices = { defaultRepo: string; repos: RepoInfo[] }
@@ -29,6 +31,7 @@ export class Board {
   private store: Store
   private onChange: () => void
   private autoRun = false
+  private changedFiles = new Map<number, Promise<number | null>>()
   private active: { taskId: number; abort: AbortController; done: Promise<void> } | undefined
 
   constructor(config: Config, store: Store, onChange: () => void) {
@@ -38,18 +41,32 @@ export class Board {
     recoverInterrupted(store)
   }
 
-  private summary(task: Task): TaskSummary {
+  private async summary(task: Task): Promise<TaskSummary> {
     const runs = this.store.runs(task.id)
+    const last = runs.at(-1)
     return {
       ...task,
       costUsd: totalCost(runs),
-      startedAt: runs.at(-1)?.started_at ?? null,
-      error: task.status === 'failed' ? (runs.at(-1)?.error ?? null) : null,
+      startedAt: last?.started_at ?? null,
+      error: task.status === 'failed' ? (last?.error ?? null) : null,
+      filesChanged: task.status === 'review' && last ? await this.countFiles(task, last) : null,
+      activity: task.status === 'running' ? (readLog(last?.log_path).at(-1) ?? null) : null,
     }
   }
 
-  state(): BoardState {
-    return { autoRun: this.autoRun, tasks: this.store.tasks().map((t) => this.summary(t)) }
+  private countFiles(task: Task, run: Run): Promise<number | null> {
+    const known = this.changedFiles.get(run.id)
+    if (known) return known
+    const count =
+      run.base_commit && run.branch
+        ? countChangedFiles(task.repo, run.base_commit, run.branch).catch(() => null)
+        : Promise.resolve(null)
+    this.changedFiles.set(run.id, count)
+    return count
+  }
+
+  async state(): Promise<BoardState> {
+    return { autoRun: this.autoRun, tasks: await Promise.all(this.store.tasks().map((t) => this.summary(t))) }
   }
 
   repos(): RepoChoices {
@@ -61,7 +78,7 @@ export class Board {
     if (!task) return undefined
     const runs = this.store.runs(id)
     return {
-      task: this.summary(task),
+      task: await this.summary(task),
       branch: readBranch(task.repo),
       runs,
       diff: await this.diffOf(task, runs.at(-1)),
