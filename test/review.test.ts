@@ -15,7 +15,7 @@ const read = (name: string) => readFileSync(inRepo(name), 'utf8')
 
 beforeEach(() => {
   box = createSandbox()
-  store = new Store(box.config.home)
+  store = new Store(box.config.home, box.config.repo)
 })
 afterEach(() => {
   store.close()
@@ -23,7 +23,7 @@ afterEach(() => {
 })
 
 async function inReview(title = 'COMMIT') {
-  const { id } = store.addTask(title)
+  const { id } = store.addTask(box.config.repo, title)
   expect((await runNext(box.config, store, id))?.status).toBe('review')
   return id
 }
@@ -31,7 +31,7 @@ async function inReview(title = 'COMMIT') {
 test('approving adds one commit, updates the files and removes the worktree and branch', async () => {
   const id = await inReview()
   const { worktree } = store.latestRun(id)!
-  await approve(box.config, store, id)
+  await approve(store, id)
   expect(box.git('log', '--format=%s')).toBe('fix: change a\nfirst\n')
   expect(read('a.txt')).toBe('changed\n')
   expect(store.task(id)).toMatchObject({ status: 'done', merge_commit: box.git('rev-parse', 'HEAD').trim() })
@@ -44,7 +44,7 @@ test('approving leaves unrelated staged, unstaged and untracked work alone', asy
   box.git('rm', '-q', '--cached', 'b.txt')
   writeFileSync(inRepo('mine.txt'), 'mine\n')
   const before = box.git('status', '--porcelain')
-  await approve(box.config, store, id)
+  await approve(store, id)
   expect(box.git('status', '--porcelain')).toBe(before)
   expect(box.git('show', '--format=', '--name-only', 'HEAD')).toBe('a.txt\n')
 })
@@ -52,7 +52,7 @@ test('approving leaves unrelated staged, unstaged and untracked work alone', asy
 test('approving is refused when the same file has uncommitted edits, and nothing changes', async () => {
   const id = await inReview()
   writeFileSync(inRepo('a.txt'), 'my unsaved work\n')
-  await expect(approve(box.config, store, id)).rejects.toThrow(/uncommitted edits[^]*a\.txt/)
+  await expect(approve(store, id)).rejects.toThrow(/uncommitted edits[^]*a\.txt/)
   expect(read('a.txt')).toBe('my unsaved work\n')
   expect(box.git('log', '--format=%s')).toBe('first\n')
   expect(store.task(id)?.status).toBe('review')
@@ -61,7 +61,7 @@ test('approving is refused when the same file has uncommitted edits, and nothing
 test('approving is refused when an untracked file would be overwritten', async () => {
   const id = await inReview('LEFTOVER')
   writeFileSync(inRepo('new.txt'), 'mine\n')
-  await expect(approve(box.config, store, id)).rejects.toThrow(/new\.txt/)
+  await expect(approve(store, id)).rejects.toThrow(/new\.txt/)
   expect(read('new.txt')).toBe('mine\n')
 })
 
@@ -69,7 +69,7 @@ test('a conflict with newer commits names the file and keeps the task in review'
   const id = await inReview()
   writeFileSync(inRepo('a.txt'), 'newer\n')
   box.git('commit', '-qam', 'newer')
-  await expect(approve(box.config, store, id)).rejects.toThrow('Conflicts with newer commits in: a.txt')
+  await expect(approve(store, id)).rejects.toThrow('Conflicts with newer commits in: a.txt')
   expect(read('a.txt')).toBe('newer\n')
   expect(store.task(id)?.status).toBe('review')
 })
@@ -78,14 +78,14 @@ test('approving on top of newer commits keeps both changes', async () => {
   const id = await inReview()
   writeFileSync(inRepo('b.txt'), 'newer\n')
   box.git('commit', '-qam', 'newer')
-  await approve(box.config, store, id)
+  await approve(store, id)
   expect([read('a.txt'), read('b.txt')]).toEqual(['changed\n', 'newer\n'])
   expect(box.git('log', '--format=%s')).toBe('fix: change a\nnewer\nfirst\n')
 })
 
 test('a task without changes is marked done without a commit', async () => {
   const id = await inReview('NO-CHANGE')
-  await approve(box.config, store, id)
+  await approve(store, id)
   expect(store.task(id)).toMatchObject({ status: 'done', merge_commit: null })
   expect(box.git('log', '--format=%s')).toBe('first\n')
 })
@@ -97,9 +97,9 @@ test('sending back gives the note to the same agent in the same worktree, and ap
   expect((await runNext(box.config, store))?.status).toBe('review')
   const second = store.latestRun(id)!
   expect(second).toMatchObject({ session_id: first.session_id, worktree: first.worktree, result: 'resumed with: use fewer words' })
-  const { tasks } = await new Board(box.config, store, () => {}).state()
+  const { tasks } = new Board(box.config, store, () => {}).state()
   expect(tasks[0]?.costUsd).toBe(0.2)
-  await approve(box.config, store, id)
+  await approve(store, id)
   expect(read('a.txt')).toBe('changed\nnote: use fewer words\n')
   expect(box.git('log', '-1', '--format=%B').trim()).toBe('fix: change a\n\n- fix: follow the note')
 })
@@ -112,7 +112,7 @@ test('sending back from review needs a note', async () => {
 test('discarding removes the task with its worktree and branch', async () => {
   const id = await inReview()
   const { worktree } = store.latestRun(id)!
-  await discard(box.config, store, id)
+  await discard(store, id)
   expect(store.task(id)).toBeUndefined()
   expect(existsSync(worktree!)).toBe(false)
   expect(box.git('branch', '--format=%(refname:short)')).toBe('main\n')
@@ -131,7 +131,7 @@ test('a task left running by a dead runner becomes failed and can be resumed', a
 
 test('stopping a task ends the agent and marks it failed', async () => {
   const board = new Board(box.config, store, () => {})
-  const { id } = store.addTask('HANG')
+  const { id } = store.addTask(box.config.repo, 'HANG')
   board.start(id)
   await vi.waitFor(() => expect(store.latestRun(id)?.session_id).toBeTruthy(), 5000)
   const { pid } = store.latestRun(id)!
@@ -143,11 +143,11 @@ test('stopping a task ends the agent and marks it failed', async () => {
 
 test('running the whole list continues after success and pauses after a failure', async () => {
   const board = new Board(box.config, store, () => {})
-  const ids = ['NO-CHANGE', 'REPORT-ERROR', 'NO-CHANGE'].map((t) => store.addTask(t).id)
+  const ids = ['NO-CHANGE', 'REPORT-ERROR', 'NO-CHANGE'].map((t) => store.addTask(box.config.repo, t).id)
   board.setAutoRun(true)
   await vi.waitFor(() => expect(store.task(ids[1]!)?.status).toBe('failed'), 5000)
   expect(ids.map((id) => store.task(id)?.status)).toEqual(['review', 'failed', 'todo'])
-  await vi.waitFor(async () => expect((await board.state()).autoRun).toBe(false))
+  await vi.waitFor(() => expect(board.state().autoRun).toBe(false))
 })
 
 test('a database from the first version is upgraded with its tasks', () => {
@@ -160,9 +160,9 @@ test('a database from the first version is upgraded with its tasks', () => {
     worktree TEXT, log_path TEXT, session_id TEXT, cost_usd REAL, result TEXT, error TEXT, started_at TEXT NOT NULL, finished_at TEXT);
     INSERT INTO tasks (title, details, created_at) VALUES ('old task', '', 'x')`)
   old.close()
-  new Store(home).close()
-  const upgraded = new Store(home)
-  expect(upgraded.tasks()).toMatchObject([{ title: 'old task', note: null }])
+  new Store(home, '/old/repo').close()
+  const upgraded = new Store(home, '/old/repo')
+  expect(upgraded.tasks()).toMatchObject([{ title: 'old task', note: null, repo: '/old/repo' }])
   upgraded.close()
 })
 

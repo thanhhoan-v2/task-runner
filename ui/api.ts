@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { BoardState, TaskDetail } from '../src/board.ts'
+import type { BoardState, RepoChoices, TaskDetail } from '../src/board.ts'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init)
@@ -38,6 +38,17 @@ export function useBoard() {
   }, [version])
 
   return { state, version, online }
+}
+
+export function useRepos() {
+  const [choices, setChoices] = useState<RepoChoices>()
+  useEffect(() => {
+    const load = () => request<RepoChoices>('/api/repos').then(setChoices, () => {})
+    load()
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [])
+  return choices
 }
 
 export function useTaskDetail(id: number, version: number) {

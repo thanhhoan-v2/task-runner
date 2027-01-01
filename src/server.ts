@@ -54,7 +54,7 @@ function serveFile(res: ServerResponse, pathname: string): void {
 }
 
 export async function startServer(config: Config, port: number): Promise<{ server: Server; close: () => Promise<void> }> {
-  const store = new Store(config.home)
+  const store = new Store(config.home, config.repo)
   const listeners = new Set<ServerResponse>()
   let pending: NodeJS.Timeout | undefined
   const notify = () => {
@@ -76,7 +76,8 @@ export async function startServer(config: Config, port: number): Promise<{ serve
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     if (req.method === 'GET') {
-      if (path === '/api/state') return sendJson(res, 200, await board.state())
+      if (path === '/api/state') return sendJson(res, 200, board.state())
+      if (path === '/api/repos') return sendJson(res, 200, board.repos())
       if (path === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
         res.write('data: change\n\n')
@@ -91,7 +92,8 @@ export async function startServer(config: Config, port: number): Promise<{ serve
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
     const body = await readBody(req)
-    if (path === '/api/tasks') return sendJson(res, 201, board.add(textField(body, 'title'), textField(body, 'details')))
+    if (path === '/api/tasks')
+      return sendJson(res, 201, board.add(textField(body, 'repo'), textField(body, 'title'), textField(body, 'details')))
     if (path === '/api/auto-run') {
       board.setAutoRun(body.on === true)
       return sendJson(res, 200, {})
@@ -155,7 +157,7 @@ if (import.meta.main) {
   try {
     const config = loadConfig()
     const { close } = await startServer(config, port)
-    console.log(`Task board for ${config.repo}\nhttp://localhost:${port}\nPress Ctrl+C to stop`)
+    console.log(`Task board\nhttp://localhost:${port}\nPress Ctrl+C to stop`)
     const quit = () => void close().then(() => process.exit(0))
     process.once('SIGINT', quit)
     process.once('SIGTERM', quit)

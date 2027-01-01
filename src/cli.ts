@@ -5,7 +5,7 @@ import { runNext } from './runner.ts'
 import { Store } from './store.ts'
 
 const USAGE = `Usage:
-  pnpm start add "<title>" ["<details>"]   add a task
+  pnpm start add "<title>" ["<details>"]   add a task for the default repo
   pnpm start list                          show all tasks
   pnpm start run [id]                      run the next task, or this one
   pnpm start show <id>                     show the result and diff
@@ -24,12 +24,12 @@ async function main([command, ...args]: string[]): Promise<void> {
     return
   }
   const config = loadConfig()
-  const store = new Store(config.home)
+  const store = new Store(config.home, config.repo)
   const show = async (id: number) => {
     const task = store.task(id)
     if (!task) throw new Error(`No task ${id}`)
     const run = store.latestRun(id)
-    console.log(`#${task.id} [${task.status}] ${task.title}`)
+    console.log(`#${task.id} [${task.status}] ${task.title}\nRepo: ${task.repo}`)
     if (!run) return
     if (run.cost_usd !== null) console.log(`Cost at API prices: $${run.cost_usd.toFixed(2)}`)
     if (run.branch) console.log(`Branch: ${run.branch}`)
@@ -37,12 +37,12 @@ async function main([command, ...args]: string[]): Promise<void> {
     if (run.error) console.log(`\nError: ${run.error}`)
     else if (run.result) console.log(`\n${run.result}`)
     if (task.status === 'review' && run.base_commit && run.branch)
-      console.log(`\n${(await diff(config.repo, run.base_commit, run.branch)) || 'No changes.'}`)
+      console.log(`\n${(await diff(task.repo, run.base_commit, run.branch)) || 'No changes.'}`)
   }
 
   try {
     if (command === 'add') {
-      const task = store.addTask(args[0] ?? '', args[1])
+      const task = store.addTask(config.repo, args[0] ?? '', args[1])
       console.log(`Added #${task.id} ${task.title}`)
     } else if (command === 'list') {
       for (const t of store.tasks()) console.log(`#${t.id} [${t.status}] ${t.title}`)

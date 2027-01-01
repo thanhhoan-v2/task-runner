@@ -1,7 +1,8 @@
+import { exec } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { runAgent } from './agent.ts'
-import type { Config } from './config.ts'
+import { type Config, settingsFor } from './config.ts'
 import { messageOf, UserError } from './errors.ts'
 import { commitLeftovers, createWorktree, headCommit, isDirty, removeWorktree, squashOnto } from './git.ts'
 import { isSameProcessAlive, killIfCommandMentions, processIdentity } from './processes.ts'
@@ -31,11 +32,14 @@ export async function execute(config: Config, store: Store, { task, run }: Claim
     mkdirSync(logs, { recursive: true })
     const logPath = join(logs, `task-${task.id}-run-${run.id}.ndjson`)
     store.updateRun(run.id, { ...workspace, log_path: logPath })
+    const { setup, allowedCommands } = settingsFor(config, task.repo)
+    if (!earlier && setup) await runSetup(setup, workspace.worktree, options.signal)
 
     const firstPrompt = [task.title, task.details, run.note].filter(Boolean).join('\n\n')
     const agent = await runAgent(config, {
       prompt: earlier ? (run.note ?? CONTINUE) : firstPrompt,
       worktree: workspace.worktree,
+      allowedCommands,
       logPath,
       resume: earlier?.session_id ?? null,
       signal: options.signal,
@@ -52,14 +56,24 @@ export async function execute(config: Config, store: Store, { task, run }: Claim
   return store.task(task.id)!
 }
 
+function runSetup(command: string, cwd: string, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    exec(command, { cwd, signal, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (signal?.aborted) reject(new Error('Stopped'))
+      else if (error) reject(new Error(`Setup failed: ${command}\n${(stderr + stdout).trim().slice(-2000)}`))
+      else resolve()
+    })
+  })
+}
+
 async function newWorkspace(config: Config, task: Task, run: Run): Promise<Workspace> {
   const worktrees = join(config.home, 'worktrees')
   mkdirSync(worktrees, { recursive: true })
   const name = `task-${task.id}-run-${run.id}`
   const worktree = join(realpathSync(worktrees), name)
   const branch = `task-runner/${name}`
-  const base_commit = await headCommit(config.repo)
-  await createWorktree(config.repo, worktree, branch, base_commit)
+  const base_commit = await headCommit(task.repo)
+  await createWorktree(task.repo, worktree, branch, base_commit)
   return { worktree, branch, base_commit }
 }
 
@@ -84,18 +98,18 @@ function requireStatus(store: Store, id: number, ...allowed: TaskStatus[]): Task
   return task
 }
 
-async function cleanUp(config: Config, store: Store, id: number, force: boolean): Promise<void> {
+async function cleanUp(store: Store, { id, repo }: Task, force: boolean): Promise<void> {
   const workspaces = new Map(store.runs(id).filter((r) => r.worktree && r.branch).map((r) => [r.worktree!, r.branch!]))
-  for (const [worktree, branch] of workspaces) await removeWorktree(config.repo, worktree, branch, force)
+  for (const [worktree, branch] of workspaces) await removeWorktree(repo, worktree, branch, force)
 }
 
-export async function approve(config: Config, store: Store, id: number): Promise<void> {
+export async function approve(store: Store, id: number): Promise<void> {
   const task = requireStatus(store, id, 'review')
   const { worktree, branch, base_commit } = workspaceOf(store.latestRun(id))
   if (existsSync(worktree) && (await isDirty(worktree)))
     throw new UserError(`The worktree has edits that are not committed: ${worktree}. Commit or remove them, then approve again.`)
-  store.markDone(id, await squashOnto(config.repo, base_commit, branch, task.title))
-  await cleanUp(config, store, id, false)
+  store.markDone(id, await squashOnto(task.repo, base_commit, branch, task.title))
+  await cleanUp(store, task, false)
 }
 
 export function sendBack(store: Store, id: number, note: string): void {
@@ -104,8 +118,8 @@ export function sendBack(store: Store, id: number, note: string): void {
   store.requeue(id, note.trim() || null)
 }
 
-export async function discard(config: Config, store: Store, id: number): Promise<void> {
-  requireStatus(store, id, 'todo', 'review', 'failed')
-  await cleanUp(config, store, id, true)
+export async function discard(store: Store, id: number): Promise<void> {
+  const task = requireStatus(store, id, 'todo', 'review', 'failed')
+  await cleanUp(store, task, true)
   store.deleteTask(id)
 }

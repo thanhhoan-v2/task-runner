@@ -41,6 +41,7 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
             <div>
               <p className="meta">
                 <span className="num">#{task.id}</span>
+                <span>{task.repo.split('/').pop()}</span>
                 <span className={task.status === 'failed' ? 'error' : ''}>{STATUS[task.status]}</span>
                 {task.status === 'running' && task.startedAt && <Elapsed since={task.startedAt} />}
                 <Cost usd={task.costUsd} />
@@ -136,7 +137,7 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
                       Send back
                     </button>
                     <button type="button" className="primary" disabled={busy} onClick={() => act('approve')}>
-                      {detail.diff ? 'Approve and merge' : 'Mark as done'}
+                      {detail.diff ? `Approve and merge into ${detail.branch ?? 'the checkout'}` : 'Mark as done'}
                     </button>
                   </>
                 )}

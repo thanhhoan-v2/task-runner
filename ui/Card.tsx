@@ -9,6 +9,7 @@ export function Card({ task, onOpen }: { task: TaskSummary; onOpen: () => void }
       {task.note && <span className="dim clamp">Your note: {task.note}</span>}
       <span className="meta">
         <span className="num">#{task.id}</span>
+        <span>{task.repo.split('/').pop()}</span>
         {task.status === 'failed' && <span className="error">Failed</span>}
         {task.status === 'running' && task.startedAt && <Elapsed since={task.startedAt} />}
         <Cost usd={task.costUsd} />

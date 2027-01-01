@@ -7,6 +7,7 @@ export type TaskStatus = 'todo' | 'running' | 'review' | 'failed' | 'done'
 
 export type Task = {
   id: number
+  repo: string
   title: string
   details: string
   status: TaskStatus
@@ -58,12 +59,13 @@ const MIGRATIONS = [
   ALTER TABLE tasks ADD COLUMN merge_commit TEXT;
   ALTER TABLE runs ADD COLUMN note TEXT;
   ALTER TABLE runs ADD COLUMN runner TEXT;`,
+  'ALTER TABLE tasks ADD COLUMN repo TEXT;',
 ]
 
 export class Store {
   private db: DatabaseSync
 
-  constructor(home: string) {
+  constructor(home: string, defaultRepo: string) {
     mkdirSync(home, { recursive: true })
     this.db = new DatabaseSync(join(home, 'tasks.db'))
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;')
@@ -71,6 +73,7 @@ export class Store {
       const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
       for (const sql of MIGRATIONS.slice(version)) this.db.exec(sql)
       this.db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
+      this.db.prepare('UPDATE tasks SET repo = ? WHERE repo IS NULL').run(defaultRepo)
     })
   }
 
@@ -90,11 +93,11 @@ export class Store {
     return (this.db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version
   }
 
-  addTask(title: string, details = ''): Task {
+  addTask(repo: string, title: string, details = ''): Task {
     if (!title.trim()) throw new UserError('A task needs a title')
     return this.db
-      .prepare('INSERT INTO tasks (title, details, created_at) VALUES (?, ?, ?) RETURNING *')
-      .get(title.trim(), details.trim(), new Date().toISOString()) as Task
+      .prepare('INSERT INTO tasks (repo, title, details, created_at) VALUES (?, ?, ?, ?) RETURNING *')
+      .get(repo, title.trim(), details.trim(), new Date().toISOString()) as Task
   }
 
   tasks(): Task[] {

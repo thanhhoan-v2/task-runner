@@ -22,15 +22,13 @@ export function App() {
   if (!state) return <p className="boot">{online ? 'Loading' : 'The server is not running. Start it with: pnpm board'}</p>
 
   const running = state.tasks.some((t) => t.status === 'running')
+  const recentRepos = [...new Set(state.tasks.toSorted((a, b) => b.id - a.id).map((t) => t.repo))].slice(0, 5)
   const waiting = state.tasks.some((t) => t.status === 'todo')
 
   return (
     <>
       <header className="top">
-        <div className="where">
-          <h1>{state.repo.split('/').pop()}</h1>
-          <span className="mono dim">{state.branch || 'detached HEAD'}</span>
-        </div>
+        <h1>Task board</h1>
         <div className="row">
           <label className="switch">
             <input
@@ -65,7 +63,7 @@ export function App() {
               <h2>
                 {column.title} <span className="dim num">{tasks.length}</span>
               </h2>
-              {column.title === 'To do' && <AddTask />}
+              {column.title === 'To do' && <AddTask recentRepos={recentRepos} />}
               {tasks.length ? (
                 <ul>
                   {tasks.map((t) => (

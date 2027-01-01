@@ -14,7 +14,7 @@ let store: Store
 beforeEach(() => {
   box = createSandbox()
   config = box.config
-  store = new Store(config.home)
+  store = new Store(config.home, config.repo)
 })
 
 afterEach(() => {
@@ -23,7 +23,7 @@ afterEach(() => {
 })
 
 async function runTask(title: string) {
-  const { id } = store.addTask(title)
+  const { id } = store.addTask(box.config.repo, title)
   const task = await runNext(config, store)
   const run = store.latestRun(id)!
   return { task: task!, run, changes: run.branch ? await diff(config.repo, run.base_commit!, run.branch) : '' }
@@ -79,8 +79,8 @@ test('a missing claude command fails the task instead of leaving it running', as
 })
 
 test('only one task runs at a time', async () => {
-  store.addTask('SLOW')
-  const second = store.addTask('COMMIT')
+  store.addTask(box.config.repo, 'SLOW')
+  const second = store.addTask(box.config.repo, 'COMMIT')
   const first = runNext(config, store)
   await expect(runNext(config, store)).rejects.toThrow('already running')
   expect(store.task(second.id)?.status).toBe('todo')
@@ -89,7 +89,7 @@ test('only one task runs at a time', async () => {
 })
 
 test('tasks run in order, a chosen task can jump ahead, and an empty list runs nothing', async () => {
-  const [a, b] = [store.addTask('NO-CHANGE'), store.addTask('NO-CHANGE')]
+  const [a, b] = [store.addTask(box.config.repo, 'NO-CHANGE'), store.addTask(box.config.repo, 'NO-CHANGE')]
   expect((await runNext(config, store, b.id))?.id).toBe(b.id)
   expect((await runNext(config, store))?.id).toBe(a.id)
   expect(await runNext(config, store)).toBeUndefined()
@@ -99,9 +99,10 @@ test('tasks run in order, a chosen task can jump ahead, and an empty list runs n
 test('bad config is rejected with the field name', () => {
   expect(() => parseConfig({ repo: '/does/not/exist' }, box.dir)).toThrow('"repo"')
   expect(() => parseConfig({ repo: config.repo, maxBudgetUsd: 0 }, box.dir)).toThrow('"maxBudgetUsd"')
-  expect(() => parseConfig({ repo: config.repo, allowedCommands: 'ls' }, box.dir)).toThrow('"allowedCommands"')
+  expect(() => parseConfig({ repo: config.repo, repos: { '/x': { allowedCommands: 'ls' } } }, box.dir)).toThrow('"allowedCommands"')
+  expect(() => parseConfig({ repo: config.repo, repoFolders: '/x' }, box.dir)).toThrow('"repoFolders"')
 })
 
 test('a task needs a title', () => {
-  expect(() => store.addTask('  ')).toThrow('title')
+  expect(() => store.addTask(box.config.repo, '  ')).toThrow('title')
 })

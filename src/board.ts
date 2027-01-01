@@ -1,17 +1,19 @@
 import type { Config } from './config.ts'
-import { currentBranch, diff } from './git.ts'
+import { UserError } from './errors.ts'
+import { diff } from './git.ts'
 import { type LogEntry, readLog } from './log.ts'
 import { approve, claimNext, discard, execute, recoverInterrupted, sendBack } from './runner.ts'
+import { listRepos, readBranch, type RepoInfo } from './repos.ts'
 import type { Run, Store, Task } from './store.ts'
-import { UserError } from './errors.ts'
 
 export type TaskSummary = Task & {
   costUsd: number | null
   startedAt: string | null
   error: string | null
 }
-export type BoardState = { repo: string; branch: string; autoRun: boolean; tasks: TaskSummary[] }
-export type TaskDetail = { task: TaskSummary; runs: Run[]; diff: string | null; log: LogEntry[] }
+export type BoardState = { autoRun: boolean; tasks: TaskSummary[] }
+export type RepoChoices = { defaultRepo: string; repos: RepoInfo[] }
+export type TaskDetail = { task: TaskSummary; branch: string | null; runs: Run[]; diff: string | null; log: LogEntry[] }
 
 // Claude reports a resumed session's cost as a running total that includes its earlier runs.
 export function totalCost(runs: Run[]): number | null {
@@ -46,31 +48,37 @@ export class Board {
     }
   }
 
-  async state(): Promise<BoardState> {
-    return {
-      repo: this.config.repo,
-      branch: await currentBranch(this.config.repo),
-      autoRun: this.autoRun,
-      tasks: this.store.tasks().map((t) => this.summary(t)),
-    }
+  state(): BoardState {
+    return { autoRun: this.autoRun, tasks: this.store.tasks().map((t) => this.summary(t)) }
+  }
+
+  repos(): RepoChoices {
+    return { defaultRepo: this.config.repo, repos: listRepos(this.config) }
   }
 
   async detail(id: number): Promise<TaskDetail | undefined> {
     const task = this.store.task(id)
     if (!task) return undefined
     const runs = this.store.runs(id)
-    return { task: this.summary(task), runs, diff: await this.diffOf(task, runs.at(-1)), log: readLog(runs.at(-1)?.log_path) }
+    return {
+      task: this.summary(task),
+      branch: readBranch(task.repo),
+      runs,
+      diff: await this.diffOf(task, runs.at(-1)),
+      log: readLog(runs.at(-1)?.log_path),
+    }
   }
 
   private async diffOf(task: Task, run: Run | undefined): Promise<string | null> {
-    if (task.merge_commit) return diff(this.config.repo, `${task.merge_commit}^`, task.merge_commit)
+    if (task.merge_commit) return diff(task.repo, `${task.merge_commit}^`, task.merge_commit)
     if (task.status === 'done') return ''
     if (task.status !== 'review' || !run?.base_commit || !run.branch) return null
-    return diff(this.config.repo, run.base_commit, run.branch)
+    return diff(task.repo, run.base_commit, run.branch)
   }
 
-  add(title: string, details: string): Task {
-    const task = this.store.addTask(title, details)
+  add(repo: string, title: string, details: string): Task {
+    if (!listRepos(this.config).some((r) => r.path === repo)) throw new UserError('Choose a repo from the list')
+    const task = this.store.addTask(repo, title, details)
     this.continueQueue()
     this.onChange()
     return task
@@ -109,7 +117,7 @@ export class Board {
   }
 
   async approve(id: number): Promise<void> {
-    await approve(this.config, this.store, id)
+    await approve(this.store, id)
     this.onChange()
   }
 
@@ -125,7 +133,7 @@ export class Board {
   }
 
   async discard(id: number): Promise<void> {
-    await discard(this.config, this.store, id)
+    await discard(this.store, id)
     this.onChange()
   }
 

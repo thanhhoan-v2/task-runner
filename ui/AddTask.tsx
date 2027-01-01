@@ -1,15 +1,25 @@
 import { useRef, useState } from 'react'
-import { post, useAction } from './api.ts'
+import { post, useAction, useRepos } from './api.ts'
+import { RepoSelect } from './RepoSelect.tsx'
 
-export function AddTask() {
+const LAST_REPO = 'task-runner.last-repo'
+
+export function AddTask({ recentRepos }: { recentRepos: string[] }) {
+  const choices = useRepos()
+  const [picked, setPicked] = useState(() => localStorage.getItem(LAST_REPO))
+  const repo = choices?.repos.find((r) => r.path === picked)?.path ?? choices?.defaultRepo ?? ''
+  const pick = (path: string) => {
+    setPicked(path)
+    localStorage.setItem(LAST_REPO, path)
+  }
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState('')
   const titleInput = useRef<HTMLInputElement>(null)
   const { busy, error, run } = useAction()
 
   const submit = async () => {
-    if (!title.trim() || busy) return
-    if (await run(() => post('/api/tasks', { title, details }))) {
+    if (!title.trim() || !repo || busy) return
+    if (await run(() => post('/api/tasks', { repo, title, details }))) {
       setTitle('')
       setDetails('')
       titleInput.current?.focus()
@@ -27,6 +37,7 @@ export function AddTask() {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit()
       }}
     >
+      {choices && <RepoSelect repos={choices.repos} recent={recentRepos} value={repo} onChange={pick} />}
       <label htmlFor="title">New task</label>
       <input id="title" ref={titleInput} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What should change" />
       {title && (

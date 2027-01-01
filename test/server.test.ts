@@ -33,20 +33,20 @@ function send(method: string, path: string, headers: Record<string, string> = {}
 const json = { 'content-type': 'application/json' }
 
 test('a task added from the board shows up in its state', async () => {
-  expect((await send('POST', '/api/tasks', json, '{"title":"hello"}')).status).toBe(201)
-  expect((await send('GET', '/api/state')).body).toMatchObject({ branch: 'main', tasks: [{ title: 'hello', status: 'todo' }] })
+  expect((await send('POST', '/api/tasks', json, JSON.stringify({ repo: box.config.repo, title: 'hello' }))).status).toBe(201)
+  expect((await send('GET', '/api/state')).body).toMatchObject({ tasks: [{ title: 'hello', status: 'todo', repo: box.config.repo }] })
 })
 
 test('other websites cannot add tasks or read the board', async () => {
   const other = { ...json, origin: 'https://evil.example' }
-  expect((await send('POST', '/api/tasks', other, '{"title":"x"}')).status).toBe(403)
+  expect((await send('POST', '/api/tasks', other, JSON.stringify({ repo: box.config.repo, title: 'x' }))).status).toBe(403)
   expect((await send('GET', '/api/state', { host: 'evil.example' })).status).toBe(403)
-  expect((await send('POST', '/api/tasks', { 'content-type': 'text/plain' }, '{"title":"x"}')).status).toBe(409)
+  expect((await send('POST', '/api/tasks', { 'content-type': 'text/plain' }, JSON.stringify({ repo: box.config.repo, title: 'x' }))).status).toBe(409)
   expect((await send('GET', '/api/state')).body.tasks).toEqual([])
 })
 
 test('bad requests get a readable error', async () => {
-  expect(await send('POST', '/api/tasks', json, '{"title":" "}')).toEqual({ status: 409, body: { error: 'A task needs a title' } })
+  expect(await send('POST', '/api/tasks', json, JSON.stringify({ repo: box.config.repo, title: ' ' }))).toEqual({ status: 409, body: { error: 'A task needs a title' } })
   expect((await send('POST', '/api/tasks', json, 'nope')).body.error).toBe('Send a JSON object')
   expect((await send('POST', '/api/tasks/99/approve', json)).body.error).toBe('No task 99')
   expect((await send('GET', '/api/tasks/99')).status).toBe(404)

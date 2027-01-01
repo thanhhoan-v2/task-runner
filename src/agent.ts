@@ -8,6 +8,7 @@ export type AgentResult = { ok: boolean; text: string; costUsd: number | null }
 
 export type AgentJob = {
   prompt: string
+  allowedCommands: string[]
   worktree: string
   logPath: string
   resume: string | null
@@ -26,8 +27,10 @@ const UNATTENDED = `You are running unattended on one task, in a git worktree ma
 
 const GIT_COMMANDS = ['git status *', 'git diff *', 'git log *', 'git show *', 'git grep *', 'git add *', 'git commit *']
 
-export function agentArgs(config: Config, worktree: string, resume: string | null): string[] {
-  const commands = [...GIT_COMMANDS, ...config.allowedCommands].map((c) => `Bash(${c})`)
+const NO_ATTRIBUTION = JSON.stringify({ attribution: { commit: '', pr: '' } })
+
+function agentArgs(config: Config, { worktree, resume, allowedCommands }: AgentJob): string[] {
+  const commands = [...GIT_COMMANDS, ...allowedCommands].map((c) => `Bash(${c})`)
   return [
     '--print',
     '--output-format', 'stream-json',
@@ -36,6 +39,7 @@ export function agentArgs(config: Config, worktree: string, resume: string | nul
     '--model', config.model,
     '--max-budget-usd', String(config.maxBudgetUsd),
     '--setting-sources', 'project',
+    '--settings', NO_ATTRIBUTION,
     '--strict-mcp-config',
     '--permission-mode', 'dontAsk',
     '--append-system-prompt', UNATTENDED,
@@ -54,7 +58,7 @@ function agentEnv(): NodeJS.ProcessEnv {
 }
 
 export async function runAgent(config: Config, job: AgentJob): Promise<AgentResult> {
-  const child = spawn(config.claudeBin, agentArgs(config, job.worktree, job.resume), {
+  const child = spawn(config.claudeBin, agentArgs(config, job), {
     cwd: job.worktree,
     env: agentEnv(),
   })

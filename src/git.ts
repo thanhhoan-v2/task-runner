@@ -14,8 +14,6 @@ const resolve = async (repo: string, ref: string) => (await git(repo, 'rev-parse
 
 export const headCommit = (repo: string) => resolve(repo, 'HEAD')
 
-export const currentBranch = async (repo: string) => (await git(repo, 'branch', '--show-current')).trim()
-
 export const createWorktree = (repo: string, path: string, branch: string, base: string) =>
   git(repo, 'worktree', 'add', '--quiet', '-b', branch, path, base)
 
