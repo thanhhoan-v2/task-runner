@@ -1,6 +1,6 @@
 import { loadConfig } from './config.ts'
 import { messageOf } from './errors.ts'
-import { diff } from './git.ts'
+import { diffOf } from './changes.ts'
 import { runNext } from './runner.ts'
 import { Store } from './store.ts'
 
@@ -32,12 +32,11 @@ async function main([command, ...args]: string[]): Promise<void> {
     console.log(`#${task.id} [${task.status}] ${task.title}\nRepo: ${task.repo}`)
     if (!run) return
     if (run.cost_usd !== null) console.log(`Cost at API prices: $${run.cost_usd.toFixed(2)}`)
-    if (run.branch) console.log(`Branch: ${run.branch}`)
+    if (run.worktree) console.log(`Worktree: ${run.worktree}`)
     if (run.log_path) console.log(`Log: ${run.log_path}`)
     if (run.error) console.log(`\nError: ${run.error}`)
     else if (run.result) console.log(`\n${run.result}`)
-    if (task.status === 'review' && run.base_commit && run.branch)
-      console.log(`\n${(await diff(task.repo, run.base_commit, run.branch)) || 'No changes.'}`)
+    if (task.status === 'review') console.log(`\n${(await diffOf(task, run)) || 'No changes.'}`)
   }
 
   try {

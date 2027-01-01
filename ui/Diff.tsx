@@ -14,7 +14,7 @@ function parseFile(chunk: string) {
     : header.some((l) => l.startsWith('deleted file'))
       ? 'Deleted'
       : ''
-  const name = find('rename to ') ?? find('+++ b/') ?? find('--- a/') ?? lines[0]!.replace(/^diff --git a\/.* b\//, '')
+  const name = find('+++ b/') ?? find('rename to ') ?? find('--- a/') ?? lines[0]!.replace(/^diff --git a\/.* b\//, '')
   return { name: name.replace(/\t$/, ''), label, body }
 }
 

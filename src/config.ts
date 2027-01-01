@@ -9,6 +9,7 @@ export type Config = {
   claudeBin: string
   repo: string
   repoFolders: string[]
+  workspaces: string[]
   repos: Map<string, RepoSettings>
   model: string
   maxBudgetUsd: number
@@ -42,7 +43,7 @@ function parseRepoSettings(path: string, raw: unknown): RepoSettings {
 
 export function parseConfig(raw: unknown, home: string): Config {
   if (!isRecord(raw)) throw new Error('config.json must be an object')
-  const { repo, repoFolders = [], repos = {}, model = 'claude-sonnet-5-6', maxBudgetUsd = 3, claudeBin = 'claude' } = raw
+  const { repo, repoFolders = [], workspaces = [], repos = {}, model = 'claude-sonnet-5-6', maxBudgetUsd = 3, claudeBin = 'claude' } = raw
   if (typeof repo !== 'string' || !existsSync(join(expandHome(repo), '.git')))
     throw new Error(`config.json: "repo" must be the path of a git repository, got ${JSON.stringify(repo)}`)
   if (typeof model !== 'string') throw new Error('config.json: "model" must be a string')
@@ -50,11 +51,15 @@ export function parseConfig(raw: unknown, home: string): Config {
   if (typeof maxBudgetUsd !== 'number' || !(maxBudgetUsd > 0))
     throw new Error('config.json: "maxBudgetUsd" must be a positive number')
   if (!isRecord(repos)) throw new Error('config.json: "repos" must be an object')
+  const workspacePaths = textList(workspaces, 'workspaces').map(expandHome)
+  const missing = workspacePaths.find((path) => !existsSync(path))
+  if (missing) throw new Error(`config.json: "workspaces" folder does not exist: ${missing}`)
   return {
     home,
     claudeBin,
     repo: expandHome(repo),
     repoFolders: textList(repoFolders, 'repoFolders').map(expandHome),
+    workspaces: workspacePaths,
     repos: new Map(Object.entries(repos).map(([path, value]) => [expandHome(path), parseRepoSettings(path, value)])),
     model,
     maxBudgetUsd,

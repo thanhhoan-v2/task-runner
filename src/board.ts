@@ -1,6 +1,7 @@
 import type { Config } from './config.ts'
+import { basename } from 'node:path'
+import { countFiles, diffOf } from './changes.ts'
 import { UserError } from './errors.ts'
-import { countChangedFiles, diff } from './git.ts'
 import { type LogEntry, readLog } from './log.ts'
 import { approve, claimNext, discard, execute, recoverInterrupted, sendBack } from './runner.ts'
 import { listRepos, readBranch, type RepoInfo } from './repos.ts'
@@ -15,7 +16,8 @@ export type TaskSummary = Task & {
 }
 export type BoardState = { autoRun: boolean; tasks: TaskSummary[] }
 export type RepoChoices = { defaultRepo: string; repos: RepoInfo[] }
-export type TaskDetail = { task: TaskSummary; branch: string | null; runs: Run[]; diff: string | null; log: LogEntry[] }
+export type MergeTarget = { name: string; branch: string | null }
+export type TaskDetail = { task: TaskSummary; targets: MergeTarget[]; runs: Run[]; diff: string | null; log: LogEntry[] }
 
 // Claude reports a resumed session's cost as a running total that includes its earlier runs.
 export function totalCost(runs: Run[]): number | null {
@@ -31,7 +33,7 @@ export class Board {
   private store: Store
   private onChange: () => void
   private autoRun = false
-  private changedFiles = new Map<number, Promise<number | null>>()
+  private changedFiles = new Map<number, ReturnType<typeof countFiles>>()
   private active: { taskId: number; abort: AbortController; done: Promise<void> } | undefined
 
   constructor(config: Config, store: Store, onChange: () => void) {
@@ -49,20 +51,28 @@ export class Board {
       costUsd: totalCost(runs),
       startedAt: last?.started_at ?? null,
       error: task.status === 'failed' ? (last?.error ?? null) : null,
-      filesChanged: task.status === 'review' && last ? await this.countFiles(task, last) : null,
+      filesChanged: task.status === 'review' && last ? await this.countAllFiles(last) : null,
       activity: task.status === 'running' ? (readLog(last?.log_path).at(-1) ?? null) : null,
     }
   }
 
-  private countFiles(task: Task, run: Run): Promise<number | null> {
+  private filesByRepo(run: Run): ReturnType<typeof countFiles> {
     const known = this.changedFiles.get(run.id)
     if (known) return known
-    const count =
-      run.base_commit && run.branch
-        ? countChangedFiles(task.repo, run.base_commit, run.branch).catch(() => null)
-        : Promise.resolve(null)
-    this.changedFiles.set(run.id, count)
-    return count
+    const counts = countFiles(run.checkouts)
+    this.changedFiles.set(run.id, counts)
+    return counts
+  }
+
+  private countAllFiles = (run: Run) =>
+    this.filesByRepo(run).then(
+      (counts) => counts.reduce((sum, c) => sum + c.files, 0),
+      () => null,
+    )
+
+  private async mergeTargets(run: Run): Promise<MergeTarget[]> {
+    const changed = (await this.filesByRepo(run)).filter((c) => c.files > 0)
+    return changed.map(({ repo }) => ({ name: basename(repo), branch: readBranch(repo) }))
   }
 
   async state(): Promise<BoardState> {
@@ -77,20 +87,14 @@ export class Board {
     const task = this.store.task(id)
     if (!task) return undefined
     const runs = this.store.runs(id)
+    const last = runs.at(-1)
     return {
       task: await this.summary(task),
-      branch: readBranch(task.repo),
+      targets: task.status === 'review' && last ? await this.mergeTargets(last) : [],
       runs,
-      diff: await this.diffOf(task, runs.at(-1)),
+      diff: last && (task.status === 'review' || task.status === 'done') ? await diffOf(task, last) : null,
       log: readLog(runs.at(-1)?.log_path),
     }
-  }
-
-  private async diffOf(task: Task, run: Run | undefined): Promise<string | null> {
-    if (task.merge_commit) return diff(task.repo, `${task.merge_commit}^`, task.merge_commit)
-    if (task.status === 'done') return ''
-    if (task.status !== 'review' || !run?.base_commit || !run.branch) return null
-    return diff(task.repo, run.base_commit, run.branch)
   }
 
   add(repo: string, title: string, details: string): Task {

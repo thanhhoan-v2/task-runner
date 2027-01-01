@@ -9,6 +9,7 @@ export type AgentResult = { ok: boolean; text: string; costUsd: number | null }
 export type AgentJob = {
   prompt: string
   allowedCommands: string[]
+  repoNames: string[]
   worktree: string
   logPath: string
   resume: string | null
@@ -25,12 +26,13 @@ const UNATTENDED = `You are running unattended on one task, in a git worktree ma
 - Commit your work following the repo's commit rules. Never push, merge or deploy.
 - Finish with a short summary: what changed, which checks ran with their results, and anything you could not do.`
 
-const GIT_COMMANDS = ['git status *', 'git diff *', 'git log *', 'git show *', 'git grep *', 'git add *', 'git commit *']
+const GIT_COMMANDS = ['git status *', 'git diff *', 'git log *', 'git show *', 'git grep *', 'git ls-files *', 'git ls-tree *', 'git add *', 'git commit *']
 
 const NO_ATTRIBUTION = JSON.stringify({ attribution: { commit: '', pr: '' } })
 
-function agentArgs(config: Config, { worktree, resume, allowedCommands }: AgentJob): string[] {
-  const commands = [...GIT_COMMANDS, ...allowedCommands].map((c) => `Bash(${c})`)
+function agentArgs(config: Config, { worktree, resume, allowedCommands, repoNames }: AgentJob): string[] {
+  const gitInRepos = repoNames.flatMap((name) => GIT_COMMANDS.map((c) => c.replace('git ', `git -C ${name} `)))
+  const commands = [...GIT_COMMANDS, ...gitInRepos, ...allowedCommands].map((c) => `Bash(${c})`)
   return [
     '--print',
     '--output-format', 'stream-json',

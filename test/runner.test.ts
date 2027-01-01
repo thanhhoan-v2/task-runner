@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { type Config, parseConfig } from '../src/config.ts'
-import { diff } from '../src/git.ts'
+import { diffOf } from '../src/changes.ts'
 import { runNext } from '../src/runner.ts'
 import { Store } from '../src/store.ts'
 import { createSandbox, type Sandbox } from './helpers.ts'
@@ -26,7 +26,7 @@ async function runTask(title: string) {
   const { id } = store.addTask(box.config.repo, title)
   const task = await runNext(config, store)
   const run = store.latestRun(id)!
-  return { task: task!, run, changes: run.branch ? await diff(config.repo, run.base_commit!, run.branch) : '' }
+  return { task: task!, run, changes: await diffOf(task!, run) }
 }
 
 test('a finished task waits in review with its diff, cost, session and log', async () => {

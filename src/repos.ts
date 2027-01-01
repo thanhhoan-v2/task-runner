@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { type Config, settingsFor } from './config.ts'
 
-export type RepoInfo = { path: string; name: string; group: string; branch: string | null; allowedCommands: string[] }
+export type RepoInfo = { path: string; name: string; group: string; branch: string | null; repoCount: number; allowedCommands: string[] }
 
 const MAX_DEPTH = 3
 
@@ -13,6 +13,17 @@ export function readBranch(repo: string): string | null {
   if (!isRepo(repo)) return null
   return readFileSync(join(repo, '.git', 'HEAD'), 'utf8').match(/^ref: refs\/heads\/(.+)$/m)?.[1] ?? null
 }
+
+export function reposIn(path: string): string[] {
+  if (existsSync(join(path, '.git'))) return [path]
+  return readdirSync(path)
+    .map((name) => join(path, name))
+    .filter(isRepo)
+}
+
+export const allowedCommandsIn = (config: Config, path: string, repos: string[]) => [
+  ...new Set([path, ...repos].flatMap((p) => settingsFor(config, p).allowedCommands)),
+]
 
 function findRepos(folder: string, depth = MAX_DEPTH): string[] {
   if (depth === 0 || !existsSync(folder)) return []
@@ -28,7 +39,19 @@ export function listRepos(config: Config): RepoInfo[] {
     name,
     group,
     branch: readBranch(path),
+    repoCount: 1,
     allowedCommands: settingsFor(config, path).allowedCommands,
+  })
+  const workspaces = config.workspaces.map((path): RepoInfo => {
+    const repos = reposIn(path)
+    return {
+      path,
+      name: `${basename(path)}, all ${repos.length} repos`,
+      group: basename(dirname(path)),
+      branch: null,
+      repoCount: repos.length,
+      allowedCommands: allowedCommandsIn(config, path, repos),
+    }
   })
   const inFolders = config.repoFolders.flatMap((folder) =>
     findRepos(folder).map((path) => describe(path, relative(folder, path), basename(folder))),
@@ -36,5 +59,5 @@ export function listRepos(config: Config): RepoInfo[] {
   const others = [...new Set([config.repo, ...config.repos.keys()])]
     .filter((path) => existsSync(join(path, '.git')) && !inFolders.some((r) => r.path === path))
     .map((path) => describe(path, basename(path), 'Other'))
-  return [...others, ...inFolders]
+  return [...others, ...workspaces, ...inFolders]
 }

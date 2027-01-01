@@ -34,7 +34,8 @@ test('approving adds one commit, updates the files and removes the worktree and 
   await approve(store, id)
   expect(box.git('log', '--format=%s')).toBe('fix: change a\nfirst\n')
   expect(read('a.txt')).toBe('changed\n')
-  expect(store.task(id)).toMatchObject({ status: 'done', merge_commit: box.git('rev-parse', 'HEAD').trim() })
+  expect(store.task(id)?.status).toBe('done')
+  expect(store.latestRun(id)?.checkouts).toMatchObject([{ merged: box.git('rev-parse', 'HEAD').trim() }])
   expect(existsSync(worktree!)).toBe(false)
   expect(box.git('branch', '--format=%(refname:short)')).toBe('main\n')
 })
@@ -86,7 +87,7 @@ test('approving on top of newer commits keeps both changes', async () => {
 test('a task without changes is marked done without a commit', async () => {
   const id = await inReview('NO-CHANGE')
   await approve(store, id)
-  expect(store.task(id)).toMatchObject({ status: 'done', merge_commit: null })
+  expect(store.task(id)?.status).toBe('done')
   expect(box.git('log', '--format=%s')).toBe('first\n')
 })
 
@@ -161,11 +162,15 @@ test('a database from the first version is upgraded with its tasks', () => {
     status TEXT NOT NULL DEFAULT 'todo', created_at TEXT NOT NULL);
     CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, pid INTEGER, branch TEXT, base_commit TEXT,
     worktree TEXT, log_path TEXT, session_id TEXT, cost_usd REAL, result TEXT, error TEXT, started_at TEXT NOT NULL, finished_at TEXT);
-    INSERT INTO tasks (title, details, created_at) VALUES ('old task', '', 'x')`)
+    INSERT INTO tasks (title, details, created_at) VALUES ('old task', '', 'x');
+    INSERT INTO runs (task_id, branch, base_commit, worktree, started_at) VALUES (1, 'task-runner/x', 'abc', '/w', 'x')`)
   old.close()
   new Store(home, '/old/repo').close()
   const upgraded = new Store(home, '/old/repo')
   expect(upgraded.tasks()).toMatchObject([{ title: 'old task', note: null, repo: '/old/repo' }])
+  expect(upgraded.latestRun(1)?.checkouts).toEqual([
+    { repo: '/old/repo', path: '/w', branch: 'task-runner/x', base: 'abc', merged: null },
+  ])
   upgraded.close()
 })
 

@@ -104,6 +104,11 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
           {task.status !== 'done' && (
             <footer>
               {error && <p className="error prose" role="alert">{error}</p>}
+              {lastRun && lastRun.checkouts.length > 1 && detail.targets.length > 0 && (
+                <p className="dim">
+                  Changes: {detail.targets.map((t) => `${t.name} (${t.branch ?? 'current commit'})`).join(', ')}
+                </p>
+              )}
               {(task.status === 'review' || task.status === 'failed') && (
                 <>
                   <label htmlFor="note">
@@ -159,7 +164,9 @@ export function TaskPanel({ id, version, running, onClose }: Props) {
                     </button>
                     {!madeNoChanges && (
                       <button type="button" className="primary" disabled={busy} onClick={() => act('approve')}>
-                        Approve and merge into {detail.branch ?? 'the checkout'}
+                        {detail.targets.length > 1
+                          ? `Approve and merge ${detail.targets.length} repos`
+                          : `Approve and merge into ${detail.targets[0]?.branch ?? 'the checkout'}`}
                       </button>
                     )}
                   </>

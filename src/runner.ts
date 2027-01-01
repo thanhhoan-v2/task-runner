@@ -1,18 +1,24 @@
 import { exec } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { runAgent } from './agent.ts'
 import { type Config, settingsFor } from './config.ts'
 import { messageOf, UserError } from './errors.ts'
-import { commitLeftovers, createWorktree, headCommit, isDirty, removeWorktree, squashOnto } from './git.ts'
+import { commitLeftovers, createWorktree, fastForward, headCommit, isDirty, prepareSquash, removeWorktree } from './git.ts'
 import { isSameProcessAlive, killIfCommandMentions, processIdentity } from './processes.ts'
-import type { Claimed, Run, Store, Task, TaskStatus } from './store.ts'
+import { allowedCommandsIn, reposIn } from './repos.ts'
+import type { Checkout, Claimed, Run, Store, Task, TaskStatus } from './store.ts'
 
 export type RunOptions = { signal?: AbortSignal; onLog?: () => void }
 
-type Workspace = { worktree: string; branch: string; base_commit: string }
+type Workspace = { worktree: string; checkouts: Checkout[] }
 
 const CONTINUE = 'Your previous run on this task was cut short. Check the state of the worktree and finish the task.'
+
+const severalRepos = (names: string[]) => `This directory holds separate git repos: ${names.join(', ')}.
+- Before changing a repo, read its AGENTS.md or CLAUDE.md if it has one.
+- Use \`git -C <repo> ...\` for git, and commit in each repo you change. Run other commands as \`cd <repo> && ...\`.
+- Files outside these repos are thrown away.`
 
 export function claimNext(store: Store, taskId?: number): Claimed | undefined {
   recoverInterrupted(store)
@@ -27,19 +33,25 @@ export async function runNext(config: Config, store: Store, taskId?: number, opt
 export async function execute(config: Config, store: Store, { task, run }: Claimed, options: RunOptions = {}): Promise<Task> {
   try {
     const earlier = store.runs(task.id).findLast((r) => r.id < run.id && r.session_id && r.worktree && existsSync(r.worktree))
-    const workspace = earlier ? workspaceOf(earlier) : await newWorkspace(config, task, run)
+    const workspace = earlier ? workspaceOf(earlier) : await newWorkspace(config, store, task, run)
+    const { worktree, checkouts } = workspace
     const logs = join(config.home, 'logs')
     mkdirSync(logs, { recursive: true })
     const logPath = join(logs, `task-${task.id}-run-${run.id}.ndjson`)
     store.updateRun(run.id, { ...workspace, log_path: logPath })
-    const { setup, allowedCommands } = settingsFor(config, task.repo)
-    if (!earlier && setup) await runSetup(setup, workspace.worktree, options.signal)
+    for (const { repo, path } of earlier ? [] : checkouts) {
+      const { setup } = settingsFor(config, repo)
+      if (setup) await runSetup(setup, path, options.signal)
+    }
+    const repos = checkouts.map((c) => c.repo)
+    const repoNames = repos.length > 1 ? repos.map((r) => basename(r)) : []
 
-    const firstPrompt = [task.title, task.details, run.note].filter(Boolean).join('\n\n')
+    const firstPrompt = [task.title, task.details, run.note, repoNames.length && severalRepos(repoNames)].filter(Boolean).join('\n\n')
     const agent = await runAgent(config, {
       prompt: earlier ? (run.note ?? CONTINUE) : firstPrompt,
-      worktree: workspace.worktree,
-      allowedCommands,
+      worktree,
+      allowedCommands: allowedCommandsIn(config, task.repo, repos),
+      repoNames,
       logPath,
       resume: earlier?.session_id ?? null,
       signal: options.signal,
@@ -48,7 +60,7 @@ export async function execute(config: Config, store: Store, { task, run }: Claim
       onSession: (session_id) => store.updateRun(run.id, { session_id }),
     })
     store.updateRun(run.id, { cost_usd: agent.costUsd, result: agent.text })
-    if (agent.ok) await commitLeftovers(workspace.worktree, task.title)
+    if (agent.ok) for (const { path } of checkouts) await commitLeftovers(path, task.title)
     store.finish(run, agent.ok ? 'review' : 'failed', { error: agent.ok ? null : agent.text })
   } catch (error) {
     store.finish(run, 'failed', { error: messageOf(error) })
@@ -66,20 +78,31 @@ function runSetup(command: string, cwd: string, signal?: AbortSignal): Promise<v
   })
 }
 
-async function newWorkspace(config: Config, task: Task, run: Run): Promise<Workspace> {
+async function newWorkspace(config: Config, store: Store, task: Task, run: Run): Promise<Workspace> {
+  const repos = reposIn(task.repo)
+  if (!repos.length) throw new UserError(`No git repos in ${task.repo}`)
   const worktrees = join(config.home, 'worktrees')
   mkdirSync(worktrees, { recursive: true })
   const name = `task-${task.id}-run-${run.id}`
   const worktree = join(realpathSync(worktrees), name)
-  const branch = `task-runner/${name}`
-  const base_commit = await headCommit(task.repo)
-  await createWorktree(task.repo, worktree, branch, base_commit)
-  return { worktree, branch, base_commit }
+  const checkouts = await Promise.all(
+    repos.map(async (repo): Promise<Checkout> => ({
+      repo,
+      path: repo === task.repo ? worktree : join(worktree, basename(repo)),
+      branch: `task-runner/${name}`,
+      base: await headCommit(repo),
+      merged: null,
+    })),
+  )
+  // Saved before anything is created, so discarding can clean up a half-made workspace.
+  store.updateRun(run.id, { worktree, checkouts })
+  for (const { repo, path, branch, base } of checkouts) await createWorktree(repo, path, branch, base)
+  return { worktree, checkouts }
 }
 
-export function workspaceOf(run: Run | undefined): Workspace {
-  if (!run?.worktree || !run.branch || !run.base_commit) throw new UserError('This task has no worktree')
-  return { worktree: run.worktree, branch: run.branch, base_commit: run.base_commit }
+function workspaceOf(run: Run | undefined): Workspace {
+  if (!run?.worktree || !run.checkouts.length) throw new UserError('This task has no worktree')
+  return { worktree: run.worktree, checkouts: run.checkouts }
 }
 
 export function recoverInterrupted(store: Store): void {
@@ -98,18 +121,41 @@ function requireStatus(store: Store, id: number, ...allowed: TaskStatus[]): Task
   return task
 }
 
-async function cleanUp(store: Store, { id, repo }: Task, force: boolean): Promise<void> {
-  const workspaces = new Map(store.runs(id).filter((r) => r.worktree && r.branch).map((r) => [r.worktree!, r.branch!]))
-  for (const [worktree, branch] of workspaces) await removeWorktree(repo, worktree, branch, force)
+async function cleanUp(store: Store, id: number, force: boolean): Promise<void> {
+  const runs = store.runs(id)
+  const checkouts = new Map(runs.flatMap((r) => r.checkouts).map((c) => [c.path, c]))
+  for (const { repo, path, branch } of checkouts.values()) await removeWorktree(repo, path, branch, force)
+  for (const folder of new Set(runs.flatMap((r) => r.worktree ?? []))) {
+    if (existsSync(folder) && (force || !readdirSync(folder).length)) rmSync(folder, { recursive: true })
+  }
 }
 
 export async function approve(store: Store, id: number): Promise<void> {
   const task = requireStatus(store, id, 'review')
-  const { worktree, branch, base_commit } = workspaceOf(store.latestRun(id))
-  if (existsSync(worktree) && (await isDirty(worktree)))
-    throw new UserError(`The worktree has edits that are not committed: ${worktree}. Commit or remove them, then approve again.`)
-  store.markDone(id, await squashOnto(task.repo, base_commit, branch, task.title))
-  await cleanUp(store, task, false)
+  const run = store.latestRun(id)!
+  const { checkouts } = workspaceOf(run)
+  for (const { path } of checkouts) {
+    if (existsSync(path) && (await isDirty(path)))
+      throw new UserError(`The worktree has edits that are not committed: ${path}. Commit or remove them, then approve again.`)
+  }
+
+  // Every repo is checked before any is changed, so a conflict in one leaves them all as they were.
+  const ready: { checkout: Checkout; commit: string }[] = []
+  for (const checkout of checkouts.filter((c) => !c.merged)) {
+    const commit = await prepareSquash(checkout.repo, checkout.base, checkout.branch, task.title).catch((error) => {
+      throw error instanceof UserError && checkouts.length > 1
+        ? new UserError(`${basename(checkout.repo)}: ${error.message}`)
+        : error
+    })
+    if (commit) ready.push({ checkout, commit })
+  }
+  for (const { checkout, commit } of ready) {
+    await fastForward(checkout.repo, commit)
+    checkout.merged = commit
+    store.updateRun(run.id, { checkouts })
+  }
+  store.markDone(id)
+  await cleanUp(store, id, false)
 }
 
 export function sendBack(store: Store, id: number, note: string): void {
@@ -119,7 +165,7 @@ export function sendBack(store: Store, id: number, note: string): void {
 }
 
 export async function discard(store: Store, id: number): Promise<void> {
-  const task = requireStatus(store, id, 'todo', 'review', 'failed')
-  await cleanUp(store, task, true)
+  requireStatus(store, id, 'todo', 'review', 'failed')
+  await cleanUp(store, id, true)
   store.deleteTask(id)
 }

@@ -18,6 +18,13 @@ if (isResumed) {
   appendFileSync('a.txt', `note: ${prompt}\n`)
   commit('fix: follow the note')
   result({ result: `resumed with: ${prompt}`, total_cost_usd: 0.2 })
+} else if (prompt.includes('TWO-REPOS')) {
+  for (const repo of ['app', 'api']) {
+    writeFileSync(`${repo}/a.txt`, `changed ${repo}\n`)
+    execFileSync('git', ['-C', repo, 'commit', '-qam', `fix: change ${repo}`])
+  }
+  writeFileSync('scratch.txt', 'notes\n')
+  result()
 } else if (prompt.includes('COMMIT')) {
   writeFileSync('a.txt', 'changed\n')
   commit('fix: change a')

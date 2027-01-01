@@ -25,7 +25,8 @@ export async function commitLeftovers(worktree: string, title: string): Promise<
   await git(worktree, 'commit', '--quiet', '-m', title)
 }
 
-export const diff = (repo: string, from: string, to: string) => git(repo, 'diff', from, to, '--')
+export const diff = (repo: string, from: string, to: string, folder = '') =>
+  git(repo, 'diff', `--src-prefix=a/${folder}`, `--dst-prefix=b/${folder}`, from, to, '--')
 
 export const countChangedFiles = async (repo: string, from: string, to: string) =>
   listPaths(await git(repo, 'diff', '--name-only', '-z', from, to, '--')).length
@@ -38,7 +39,7 @@ async function squashMessage(repo: string, base: string, branch: string, title: 
   return `${subjects[0] || title}\n\n${subjects.slice(1).map((s) => `- ${s}`).join('\n')}`
 }
 
-export async function squashOnto(repo: string, base: string, branch: string, title: string): Promise<string | null> {
+export async function prepareSquash(repo: string, base: string, branch: string, title: string): Promise<string | null> {
   const head = await headCommit(repo)
   const merged = await exec('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', head, branch], {
     cwd: repo,
@@ -59,10 +60,10 @@ export async function squashOnto(repo: string, base: string, branch: string, tit
     )
 
   const message = await squashMessage(repo, base, branch, title)
-  const commit = (await git(repo, 'commit-tree', tree, '-p', head, '-m', message)).trim()
-  await git(repo, 'merge', '--ff-only', '--quiet', commit)
-  return commit
+  return (await git(repo, 'commit-tree', tree, '-p', head, '-m', message)).trim()
 }
+
+export const fastForward = (repo: string, commit: string) => git(repo, 'merge', '--ff-only', '--quiet', commit)
 
 export async function removeWorktree(repo: string, path: string, branch: string, force: boolean): Promise<void> {
   if (existsSync(path)) await git(repo, 'worktree', 'remove', ...(force ? ['--force'] : []), path)
