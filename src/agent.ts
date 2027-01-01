@@ -10,6 +10,7 @@ export type AgentJob = {
   prompt: string
   allowedCommands: string[]
   repoNames: string[]
+  lessons: string[]
   worktree: string
   logPath: string
   resume: string | null
@@ -33,7 +34,12 @@ const GIT_WRITES = ['diff', 'log', 'show'].flatMap((c) => [`git ${c} *--output*`
 
 const NO_ATTRIBUTION = JSON.stringify({ attribution: { commit: '', pr: '' } })
 
-function agentArgs(config: Config, { worktree, resume, allowedCommands, repoNames }: AgentJob): string[] {
+const withLessons = (lessons: string[]) =>
+  lessons.length
+    ? `${UNATTENDED}\n\nLessons the user saved from earlier tasks. Follow them unless this task says otherwise:\n${lessons.map((l) => `- ${l.replaceAll('\n', '\n  ')}`).join('\n')}`
+    : UNATTENDED
+
+function agentArgs(config: Config, { worktree, resume, allowedCommands, repoNames, lessons }: AgentJob): string[] {
   const gitInRepos = repoNames.flatMap((name) => GIT_COMMANDS.map((c) => c.replace('git ', `git -C ${name} `)))
   const commands = [...GIT_COMMANDS, ...gitInRepos, ...allowedCommands].map((c) => `Bash(${c})`)
   return [
@@ -47,7 +53,7 @@ function agentArgs(config: Config, { worktree, resume, allowedCommands, repoName
     '--settings', NO_ATTRIBUTION,
     '--strict-mcp-config',
     '--permission-mode', 'dontAsk',
-    '--append-system-prompt', UNATTENDED,
+    '--append-system-prompt', withLessons(lessons),
     '--allowedTools', `Edit(/${worktree}/**)`, ...commands,
     '--disallowedTools', 'Bash(git push *)', 'Bash(gh *)', ...GIT_WRITES.map((c) => `Bash(${c})`),
   ]
@@ -62,50 +68,108 @@ function agentEnv(): NodeJS.ProcessEnv {
   )
 }
 
-export async function runAgent(config: Config, job: AgentJob): Promise<AgentResult> {
-  const child = spawn(config.claudeBin, agentArgs(config, job), {
-    cwd: job.worktree,
-    env: agentEnv(),
-  })
-  const log = createWriteStream(job.logPath)
+type ClaudeCall = {
+  args: string[]
+  cwd: string
+  prompt: string
+  signal?: AbortSignal
+  onStart?: (pid: number) => void
+  onLine?: (line: string, event: Record<string, unknown> | undefined) => void
+}
+
+async function runClaude(config: Config, call: ClaudeCall): Promise<{ event: Record<string, unknown>; code: number | null }> {
+  if (call.signal?.aborted) throw new Error('Stopped')
+  const child = spawn(config.claudeBin, call.args, { cwd: call.cwd, env: agentEnv() })
   const exited = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
     child.once('error', reject)
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
-  if (child.pid) job.onStart(child.pid)
+  if (child.pid) call.onStart?.(child.pid)
 
   const stop = () => child.kill('SIGTERM')
-  job.signal?.addEventListener('abort', stop, { once: true })
+  call.signal?.addEventListener('abort', stop, { once: true })
 
   let stderr = ''
   child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-4000)))
   child.stdin.on('error', () => {})
-  child.stdin.end(job.prompt)
+  child.stdin.end(call.prompt)
 
-  let result: AgentResult | undefined
-  let sessionId: string | undefined
+  let result: Record<string, unknown> | undefined
   createInterface({ input: child.stdout }).on('line', (line) => {
-    log.write(line + '\n')
     const event = parseEvent(line)
-    if (typeof event?.session_id === 'string' && event.session_id !== sessionId) {
-      sessionId = event.session_id
-      job.onSession(sessionId)
-    }
-    if (event?.type === 'result') result = toResult(event)
-    job.onLog?.()
+    if (event?.type === 'result') result = event
+    call.onLine?.(line, event)
   })
 
   try {
     const { code, signal } = await exited
-    if (job.signal?.aborted) throw new Error('Stopped')
+    if (call.signal?.aborted) throw new Error('Stopped')
     if (signal) throw new Error(`Agent stopped by ${signal}`)
     if (!result) throw new Error(`Agent exited with code ${code} and no result. ${stderr.trim()}`.trim())
+    return { event: result, code }
+  } finally {
+    call.signal?.removeEventListener('abort', stop)
+  }
+}
+
+export async function runAgent(config: Config, job: AgentJob): Promise<AgentResult> {
+  const log = createWriteStream(job.logPath)
+  let sessionId: string | undefined
+  try {
+    const { event, code } = await runClaude(config, {
+      args: agentArgs(config, job),
+      cwd: job.worktree,
+      prompt: job.prompt,
+      signal: job.signal,
+      onStart: job.onStart,
+      onLine: (line, event) => {
+        log.write(line + '\n')
+        if (typeof event?.session_id === 'string' && event.session_id !== sessionId) {
+          sessionId = event.session_id
+          job.onSession(sessionId)
+        }
+        job.onLog?.()
+      },
+    })
+    const result = toResult(event)
     return { ...result, ok: result.ok && code === 0 }
   } finally {
-    job.signal?.removeEventListener('abort', stop)
     log.end()
     await finished(log)
   }
+}
+
+export type Question = {
+  role: string
+  prompt: string
+  schema: object
+  tools: ('Read' | 'Grep' | 'Glob')[]
+  cwd: string
+  signal?: AbortSignal
+  onStart?: (pid: number) => void
+}
+
+export async function askClaude(config: Config, question: Question): Promise<{ answer: unknown; costUsd: number | null }> {
+  const { event } = await runClaude(config, {
+    ...question,
+    args: [
+      '--print',
+      '--output-format', 'stream-json',
+      '--verbose',
+      '--no-session-persistence',
+      '--model', config.reviewModel,
+      '--max-budget-usd', String(config.maxBudgetUsd),
+      '--setting-sources', 'project',
+      '--strict-mcp-config',
+      '--permission-mode', 'dontAsk',
+      '--tools', question.tools.join(','),
+      '--json-schema', JSON.stringify(question.schema),
+      '--append-system-prompt', question.role,
+    ],
+  })
+  const { ok, text, costUsd } = toResult(event)
+  if (!ok) throw new Error(text)
+  return { answer: event.structured_output, costUsd }
 }
 
 export function parseEvent(line: string): Record<string, unknown> | undefined {

@@ -98,7 +98,15 @@ export async function startServer(config: Config, port: number): Promise<{ serve
       board.setAutoRun(body.on === true)
       return sendJson(res, 200, {})
     }
-    const match = path.match(/^\/api\/tasks\/(\d+)\/(start|stop|approve|send-back|top|discard)$/)
+    const lesson = path.match(/^\/api\/lessons\/(\d+)\/(keep|dismiss|enforce)$/)
+    if (lesson) {
+      const id = Number(lesson[1])
+      if (lesson[2] === 'keep') board.keepLesson(id, textField(body, 'text'))
+      else if (lesson[2] === 'dismiss') board.dismissLesson(id)
+      else board.enforceLesson(id)
+      return sendJson(res, 200, {})
+    }
+    const match = path.match(/^\/api\/tasks\/(\d+)\/(start|stop|approve|send-back|top|edit|discard)$/)
     if (!match) return sendJson(res, 404, { error: 'Not found' })
     const id = Number(match[1])
     switch (match[2]) {
@@ -112,10 +120,13 @@ export async function startServer(config: Config, port: number): Promise<{ serve
         await board.approve(id)
         break
       case 'send-back':
-        board.sendBack(id, textField(body, 'note'))
+        board.sendBack(id, textField(body, 'note'), textField(body, 'lesson'))
         break
       case 'top':
         board.moveToTop(id)
+        break
+      case 'edit':
+        board.edit(id, textField(body, 'title'), textField(body, 'details'))
         break
       case 'discard':
         await board.discard(id)

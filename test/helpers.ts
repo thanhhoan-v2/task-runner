@@ -26,6 +26,6 @@ export function createSandbox(): Sandbox {
   const repo = join(dir, 'repo')
   const git = createRepo(repo)
   chmodSync(FAKE_CLAUDE, 0o755)
-  const config = parseConfig({ repo, claudeBin: FAKE_CLAUDE }, join(dir, 'home'))
+  const config = parseConfig({ repo, claudeBin: FAKE_CLAUDE, review: false }, join(dir, 'home'))
   return { dir, config, git, remove: () => rmSync(dir, { recursive: true, force: true }) }
 }

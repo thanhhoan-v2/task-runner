@@ -23,7 +23,7 @@ beforeEach(() => {
   git.api('checkout', '-q', '-b', 'dev')
   mkdirSync(join(folder, 'notes'))
   config = parseConfig(
-    { repo: box.config.repo, claudeBin: box.config.claudeBin, repoFolders: [join(box.dir, 'work')], workspaces: [folder] },
+    { repo: box.config.repo, claudeBin: box.config.claudeBin, review: false, repoFolders: [join(box.dir, 'work')], workspaces: [folder] },
     box.config.home,
   )
   store = new Store(config.home, config.repo)

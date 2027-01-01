@@ -13,6 +13,7 @@ Each one happened while building this.
 - **Agents cannot ask.** A vague task ends in Review with no changes and a question. That is a normal outcome, so the board treats it as a conversation.
 
 - **Read-only git commands can write.** `git diff --output=<path>` wrote a file outside the worktree under an allow rule of `git diff *`. Look for such options before allowing a command.
+- **Status text can outlive its moment.** While the second agent checks, the task is still `running`; use `checking` to tell them apart.
 
 ## Git
 

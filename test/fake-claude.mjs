@@ -13,11 +13,26 @@ const commit = (message) => {
   execFileSync('git', ['commit', '-qm', message])
 }
 
+const role = process.argv[process.argv.indexOf('--append-system-prompt') + 1]
+const answer = (structured_output) => result({ result: '', structured_output, total_cost_usd: 0.01 })
+const isReviewer = role.startsWith('You check')
+const isTeacher = role.startsWith('You read how')
+
 emit({ type: 'system', subtype: 'init' })
-if (isResumed) {
+if (isReviewer) {
+  const lesson = Number(prompt.match(/^(\d+)\. /m)?.[1]) || null
+  if (prompt.includes('UNCHECKABLE')) process.exitCode = 3
+  else if (prompt.includes('LONG-CHECK')) setInterval(() => {}, 1000)
+  else answer({ findings: prompt.includes('FLAWED') ? [{ text: 'a.txt lost its heading', lesson }] : [] })
+} else if (isTeacher) {
+  if (prompt.includes('UNTEACHABLE')) process.exitCode = 3
+  else answer({ lessons: prompt.includes('always') ? ['Keep notes short'] : [] })
+} else if (isResumed) {
   appendFileSync('a.txt', `note: ${prompt}\n`)
   commit('fix: follow the note')
   result({ result: `resumed with: ${prompt}`, total_cost_usd: 0.2 })
+} else if (prompt.includes('SHOW-ROLE')) {
+  result({ result: role })
 } else if (prompt.includes('SHOW-BLOCKED')) {
   result({ result: process.argv.slice(process.argv.indexOf('--disallowedTools') + 1).join('\n') })
 } else if (prompt.includes('TWO-REPOS')) {

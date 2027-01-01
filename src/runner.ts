@@ -7,6 +7,7 @@ import { messageOf, UserError } from './errors.ts'
 import { commitLeftovers, createWorktree, fastForward, headCommit, isDirty, prepareSquash, removeWorktree } from './git.ts'
 import { isSameProcessAlive, killIfCommandMentions, processIdentity } from './processes.ts'
 import { allowedCommandsIn, reposIn } from './repos.ts'
+import { reviewChanges } from './review.ts'
 import type { Checkout, Claimed, Run, Store, Task, TaskStatus } from './store.ts'
 
 export type RunOptions = { signal?: AbortSignal; onLog?: () => void }
@@ -52,6 +53,7 @@ export async function execute(config: Config, store: Store, { task, run }: Claim
       worktree,
       allowedCommands: allowedCommandsIn(config, task.repo, repos),
       repoNames,
+      lessons: store.lessonsFor(task.repo).map((l) => l.text),
       logPath,
       resume: earlier?.session_id ?? null,
       signal: options.signal,
@@ -61,6 +63,10 @@ export async function execute(config: Config, store: Store, { task, run }: Claim
     })
     store.updateRun(run.id, { cost_usd: agent.costUsd, result: agent.text })
     if (agent.ok) for (const { path } of checkouts) await commitLeftovers(path, task.title)
+    if (agent.ok && config.review) {
+      options.onLog?.()
+      await reviewChanges(config, store, task, options.signal)
+    }
     store.finish(run, agent.ok ? 'review' : 'failed', { error: agent.ok ? null : agent.text })
   } catch (error) {
     store.finish(run, 'failed', { error: messageOf(error) })
@@ -158,9 +164,10 @@ export async function approve(store: Store, id: number): Promise<void> {
   await cleanUp(store, id, false)
 }
 
-export function sendBack(store: Store, id: number, note: string): void {
+export function sendBack(store: Store, id: number, note: string, lesson = ''): void {
   const task = requireStatus(store, id, 'review', 'failed')
   if (task.status === 'review' && !note.trim()) throw new UserError('Say what should change')
+  if (lesson.trim()) store.addLesson(task, lesson)
   store.requeue(id, note.trim() || null)
 }
 

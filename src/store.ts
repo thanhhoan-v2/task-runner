@@ -17,6 +17,20 @@ export type Task = {
 
 export type Checkout = { repo: string; path: string; branch: string; base: string; merged: string | null }
 
+export type Finding = { text: string; lesson: number | null }
+export type Review = { findings: Finding[] } | { error: string }
+
+export type Lesson = {
+  id: number
+  repo: string
+  text: string
+  status: 'proposed' | 'active'
+  task_id: number
+  task_title: string
+  broken: number
+  created_at: string
+}
+
 export type Run = {
   id: number
   task_id: number
@@ -28,6 +42,8 @@ export type Run = {
   log_path: string | null
   session_id: string | null
   cost_usd: number | null
+  extra_cost_usd: number | null
+  review: Review | null
   result: string | null
   error: string | null
   started_at: string
@@ -72,11 +88,24 @@ const MIGRATIONS: ((db: DatabaseSync, defaultRepo: string) => void)[] = [
   ALTER TABLE runs DROP COLUMN branch;
   ALTER TABLE runs DROP COLUMN base_commit;
   ALTER TABLE tasks DROP COLUMN merge_commit;`),
+  (db) => db.exec(`ALTER TABLE runs ADD COLUMN review TEXT;
+  ALTER TABLE runs ADD COLUMN extra_cost_usd REAL;
+  CREATE TABLE lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    text TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('proposed', 'active', 'dismissed')),
+    task_id INTEGER NOT NULL,
+    task_title TEXT NOT NULL,
+    broken INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE (repo, text)
+  );`),
 ]
 
 const toRun = (row: unknown): Run => {
-  const run = row as Omit<Run, 'checkouts'> & { checkouts: string }
-  return { ...run, checkouts: JSON.parse(run.checkouts) as Checkout[] }
+  const run = row as Omit<Run, 'checkouts' | 'review'> & { checkouts: string; review: string | null }
+  return { ...run, checkouts: JSON.parse(run.checkouts) as Checkout[], review: run.review ? (JSON.parse(run.review) as Review) : null }
 }
 
 export class Store {
@@ -153,7 +182,10 @@ export class Store {
     const keys = Object.keys(fields) as (keyof RunFields)[]
     this.db
       .prepare(`UPDATE runs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`)
-      .run(...keys.map((k) => (k === 'checkouts' ? JSON.stringify(fields.checkouts) : (fields[k] ?? null))), id)
+      .run(...keys.map((k) => {
+        const value = fields[k] ?? null
+        return typeof value === 'object' && value !== null ? JSON.stringify(value) : value
+      }), id)
   }
 
   finish(run: Run, status: 'review' | 'failed', fields: RunFields): void {
@@ -169,6 +201,75 @@ export class Store {
         "UPDATE tasks SET status = 'todo', note = ?, position = (SELECT MIN(position) FROM tasks) - 1 WHERE id = ? AND status IN ('review', 'failed')",
       )
       .run(note, id)
+  }
+
+  editTask(id: number, title: string, details: string): void {
+    if (!title.trim()) throw new UserError('A task needs a title')
+    const { changes } = this.db
+      .prepare(
+        "UPDATE tasks SET title = ?, details = ? WHERE id = ? AND status = 'todo' AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id = tasks.id)",
+      )
+      .run(title.trim(), details.trim(), id)
+    if (!changes) throw new UserError('Only a task that has not started can be edited. Send it back with a note instead')
+  }
+
+  addExtraCost(runId: number, usd: number | null): void {
+    this.db.prepare('UPDATE runs SET extra_cost_usd = COALESCE(extra_cost_usd, 0) + ? WHERE id = ?').run(usd ?? 0, runId)
+  }
+
+  lessons(): Lesson[] {
+    return this.db.prepare("SELECT * FROM lessons WHERE status != 'dismissed' ORDER BY id").all() as Lesson[]
+  }
+
+  lessonsFor(repo: string): Lesson[] {
+    return this.lessons().filter((l) => l.status === 'active' && l.repo === repo)
+  }
+
+  /** Every lesson text a repo has had, so a dismissed or deleted one is not proposed again. */
+  knownLessons(repo: string): string[] {
+    return this.db.prepare('SELECT text FROM lessons WHERE repo = ? ORDER BY id').all(repo).map((row) => String(row.text))
+  }
+
+  addLesson(task: Task, text: string): void {
+    if (!text.trim()) throw new UserError('A lesson needs some text')
+    this.db
+      .prepare(
+        `INSERT INTO lessons (repo, text, status, task_id, task_title, created_at) VALUES (?, ?, 'active', ?, ?, ?)
+        ON CONFLICT (repo, text) DO UPDATE SET status = 'active'`,
+      )
+      .run(task.repo, text.trim(), task.id, task.title, new Date().toISOString())
+  }
+
+  proposeLesson(task: Task, text: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO lessons (repo, text, status, task_id, task_title, created_at) VALUES (?, ?, 'proposed', ?, ?, ?)
+        ON CONFLICT (repo, text) DO NOTHING`,
+      )
+      .run(task.repo, text.trim(), task.id, task.title, new Date().toISOString())
+  }
+
+  lesson(id: number): Lesson {
+    const lesson = this.lessons().find((l) => l.id === id)
+    if (!lesson) throw new UserError('This lesson was already deleted')
+    return lesson
+  }
+
+  keepLesson(id: number, text: string): void {
+    const { repo } = this.lesson(id)
+    if (!text.trim()) throw new UserError('A lesson needs some text')
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM lessons WHERE repo = ? AND text = ? AND id != ?').run(repo, text.trim(), id)
+      this.db.prepare("UPDATE lessons SET text = ?, status = 'active' WHERE id = ?").run(text.trim(), id)
+    })
+  }
+
+  dismissLesson(id: number): void {
+    this.db.prepare("UPDATE lessons SET status = 'dismissed' WHERE id = ?").run(id)
+  }
+
+  countBroken(id: number): void {
+    this.db.prepare('UPDATE lessons SET broken = broken + 1 WHERE id = ?').run(id)
   }
 
   moveToTop(id: number): void {

@@ -101,6 +101,7 @@ test('bad config is rejected with the field name', () => {
   expect(() => parseConfig({ repo: config.repo, maxBudgetUsd: 0 }, box.dir)).toThrow('"maxBudgetUsd"')
   expect(() => parseConfig({ repo: config.repo, repos: { '/x': { allowedCommands: 'ls' } } }, box.dir)).toThrow('"allowedCommands"')
   expect(() => parseConfig({ repo: config.repo, repoFolders: '/x' }, box.dir)).toThrow('"repoFolders"')
+  expect(() => parseConfig({ repo: config.repo, review: 'no' }, box.dir)).toThrow('"review"')
 })
 
 test('git commands that can write outside the worktree are blocked', async () => {

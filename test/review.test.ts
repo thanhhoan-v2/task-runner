@@ -171,6 +171,8 @@ test('a database from the first version is upgraded with its tasks', () => {
   expect(upgraded.latestRun(1)?.checkouts).toEqual([
     { repo: '/old/repo', path: '/w', branch: 'task-runner/x', base: 'abc', merged: null },
   ])
+  upgraded.addLesson(upgraded.task(1)!, 'works after the upgrade')
+  expect(upgraded.lessonsFor('/old/repo')).toMatchObject([{ text: 'works after the upgrade' }])
   upgraded.close()
 })
 

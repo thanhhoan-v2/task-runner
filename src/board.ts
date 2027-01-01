@@ -1,20 +1,26 @@
 import type { Config } from './config.ts'
 import { basename } from 'node:path'
 import { countFiles, diffOf } from './changes.ts'
-import { UserError } from './errors.ts'
+import { messageOf, UserError } from './errors.ts'
+import { proposeLessons } from './learn.ts'
 import { type LogEntry, readLog } from './log.ts'
+import { type Step, stepOf } from './steps.ts'
 import { approve, claimNext, discard, execute, recoverInterrupted, sendBack } from './runner.ts'
 import { listRepos, readBranch, type RepoInfo } from './repos.ts'
-import type { Run, Store, Task } from './store.ts'
+import type { Lesson, Run, Store, Task } from './store.ts'
 
 export type TaskSummary = Task & {
   costUsd: number | null
   startedAt: string | null
   error: string | null
   filesChanged: number | null
+  concerns: number | null
+  checking: boolean
+  learning: boolean
   activity: LogEntry | null
+  steps: Step[]
 }
-export type BoardState = { autoRun: boolean; tasks: TaskSummary[] }
+export type BoardState = { autoRun: boolean; checksWork: boolean; tasks: TaskSummary[]; lessons: Lesson[] }
 export type RepoChoices = { defaultRepo: string; repos: RepoInfo[] }
 export type MergeTarget = { name: string; branch: string | null }
 export type TaskDetail = { task: TaskSummary; targets: MergeTarget[]; runs: Run[]; diff: string | null; log: LogEntry[] }
@@ -22,10 +28,11 @@ export type TaskDetail = { task: TaskSummary; targets: MergeTarget[]; runs: Run[
 // Claude reports a resumed session's cost as a running total that includes its earlier runs.
 export function totalCost(runs: Run[]): number | null {
   const perSession = new Map<string, number>()
+  const extra = runs.reduce((sum, r) => sum + (r.extra_cost_usd ?? 0), 0)
   for (const { session_id, cost_usd } of runs) {
     if (session_id && cost_usd !== null) perSession.set(session_id, Math.max(cost_usd, perSession.get(session_id) ?? 0))
   }
-  return perSession.size ? perSession.values().reduce((a, b) => a + b, 0) : null
+  return perSession.size ? perSession.values().reduce((a, b) => a + b, extra) : null
 }
 
 export class Board {
@@ -34,6 +41,8 @@ export class Board {
   private onChange: () => void
   private autoRun = false
   private changedFiles = new Map<number, ReturnType<typeof countFiles>>()
+  private closing = new AbortController()
+  private learning = new Map<number, Promise<void>>()
   private active: { taskId: number; abort: AbortController; done: Promise<void> } | undefined
 
   constructor(config: Config, store: Store, onChange: () => void) {
@@ -46,13 +55,19 @@ export class Board {
   private async summary(task: Task): Promise<TaskSummary> {
     const runs = this.store.runs(task.id)
     const last = runs.at(-1)
+    const checking = task.status === 'running' && !!last?.result
+    const log = task.status === 'running' ? readLog(last?.log_path) : []
     return {
       ...task,
       costUsd: totalCost(runs),
       startedAt: last?.started_at ?? null,
       error: task.status === 'failed' ? (last?.error ?? null) : null,
       filesChanged: task.status === 'review' && last ? await this.countAllFiles(last) : null,
-      activity: task.status === 'running' ? (readLog(last?.log_path).at(-1) ?? null) : null,
+      concerns: task.status === 'review' && last?.review && 'findings' in last.review ? last.review.findings.length : null,
+      checking,
+      learning: this.learning.has(task.id) && runs.some((r) => r.note),
+      activity: checking ? null : (log.at(-1) ?? null),
+      steps: log.map(stepOf),
     }
   }
 
@@ -76,7 +91,12 @@ export class Board {
   }
 
   async state(): Promise<BoardState> {
-    return { autoRun: this.autoRun, tasks: await Promise.all(this.store.tasks().map((t) => this.summary(t))) }
+    return {
+      autoRun: this.autoRun,
+      checksWork: this.config.review,
+      tasks: await Promise.all(this.store.tasks().map((t) => this.summary(t))),
+      lessons: this.store.lessons(),
+    }
   }
 
   repos(): RepoChoices {
@@ -139,11 +159,47 @@ export class Board {
 
   async approve(id: number): Promise<void> {
     await approve(this.store, id)
+    this.learnFrom(this.store.task(id)!)
     this.onChange()
   }
 
-  sendBack(id: number, note: string): void {
-    sendBack(this.store, id, note)
+  private learnFrom(task: Task): void {
+    const done = proposeLessons(this.config, this.store, task, this.closing.signal)
+      .catch((error) => {
+        if (!this.closing.signal.aborted) console.error(`No lessons from task ${task.id}: ${messageOf(error)}`)
+      })
+      .then(() => {
+        this.learning.delete(task.id)
+        this.onChange()
+      })
+    this.learning.set(task.id, done)
+  }
+
+  edit(id: number, title: string, details: string): void {
+    this.store.editTask(id, title, details)
+    this.onChange()
+  }
+
+  keepLesson(id: number, text: string): void {
+    this.store.keepLesson(id, text)
+    this.onChange()
+  }
+
+  dismissLesson(id: number): void {
+    this.store.dismissLesson(id)
+    this.onChange()
+  }
+
+  enforceLesson(id: number): Task {
+    const { repo, text } = this.store.lesson(id)
+    const details = `Agents keep breaking this lesson:\n\n${text}\n\nAdd a lint rule, type or test that fails when it is broken, using the tools this repo already has. If no check can catch it, change nothing and say why.`
+    if (this.store.tasks().some((t) => t.repo === repo && t.details === details && t.status !== 'done'))
+      throw new UserError('A task for this lesson is already on the board')
+    return this.add(repo, 'Add an automatic check for a lesson', details)
+  }
+
+  sendBack(id: number, note: string, lesson = ''): void {
+    sendBack(this.store, id, note, lesson)
     if (!this.isBusy()) this.start(id)
     this.onChange()
   }
@@ -161,6 +217,7 @@ export class Board {
   async shutDown(): Promise<void> {
     this.autoRun = false
     this.active?.abort.abort()
-    await this.active?.done
+    this.closing.abort()
+    await Promise.all([this.active?.done, ...this.learning.values()])
   }
 }
