@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "board": "vite build && node src/server.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "check:tokens": "node scripts/check-tokens.mjs",
+    "check": "pnpm typecheck && pnpm check:tokens && pnpm test"
   },
   "engines": {
     "node": ">=24"

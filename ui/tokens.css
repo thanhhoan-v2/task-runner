@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#fff, #000);
+  --surface: light-dark(#fff, #0a0a0a);
+  --subtle: light-dark(#fafafa, #111);
+  --hover: light-dark(#f2f2f2, #1a1a1a);
+  --text: light-dark(#171717, #ededed);
+  --text-2: light-dark(#666, #a1a1a1);
+  --border: light-dark(#eaeaea, rgb(255 255 255 / 0.12));
+  --control: light-dark(#8f8f8f, #707070);
+  --scrim: rgb(0 0 0 / 0.4);
+
+  --error: light-dark(#c62a2f, #ff6369);
+  --success: light-dark(#2b7a3b, #63c174);
+  --plus-bg: light-dark(#e9f6ec, #0c2413);
+  --minus-bg: light-dark(#fdecec, #2b0f11);
+
+  --sans: 'Geist Variable', 'Pretendard', Inter, system-ui, sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+
+  --r-code: 4px;
+  --r-control: 6px;
+  --r-block: 8px;
+  --r-card: 10px;
+  --r-pill: 999px;
+
+  --dur-press: 100ms;
+  --dur-fast: 150ms;
+  --dur-panel: 180ms;
+}
+
+/* shadcn/ui components read these names; each one points at a token above. */
+@theme inline {
+  --font-sans: var(--sans);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--text);
+  --color-primary-foreground: var(--bg);
+  --color-secondary: var(--subtle);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--hover);
+  --color-muted-foreground: var(--text-2);
+  --color-accent: var(--hover);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--error);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--control);
+  --radius-sm: var(--r-code);
+  --radius-md: var(--r-control);
+  --radius-lg: var(--r-control);
+}
