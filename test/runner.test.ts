@@ -103,6 +103,14 @@ test('bad config is rejected with the field name', () => {
   expect(() => parseConfig({ repo: config.repo, repoFolders: '/x' }, box.dir)).toThrow('"repoFolders"')
 })
 
+test('git commands that can write outside the worktree are blocked', async () => {
+  const { run } = await runTask('SHOW-BLOCKED')
+  for (const command of ['diff', 'log', 'show']) {
+    expect(run.result).toContain(`Bash(git ${command} *--output*)`)
+    expect(run.result).toContain(`Bash(git -C * ${command} *--output*)`)
+  }
+})
+
 test('a task needs a title', () => {
   expect(() => store.addTask(box.config.repo, '  ')).toThrow('title')
 })

@@ -18,6 +18,8 @@ if (isResumed) {
   appendFileSync('a.txt', `note: ${prompt}\n`)
   commit('fix: follow the note')
   result({ result: `resumed with: ${prompt}`, total_cost_usd: 0.2 })
+} else if (prompt.includes('SHOW-BLOCKED')) {
+  result({ result: process.argv.slice(process.argv.indexOf('--disallowedTools') + 1).join('\n') })
 } else if (prompt.includes('TWO-REPOS')) {
   for (const repo of ['app', 'api']) {
     writeFileSync(`${repo}/a.txt`, `changed ${repo}\n`)

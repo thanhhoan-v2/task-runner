@@ -26,7 +26,10 @@ const UNATTENDED = `You are running unattended on one task, in a git worktree ma
 - Commit your work following the repo's commit rules. Never push, merge or deploy.
 - Finish with a short summary: what changed, which checks ran with their results, and anything you could not do.`
 
-const GIT_COMMANDS = ['git status *', 'git diff *', 'git log *', 'git show *', 'git grep *', 'git ls-files *', 'git ls-tree *', 'git add *', 'git commit *']
+const GIT_COMMANDS = ['git status *', 'git diff *', 'git log *', 'git show *', 'git ls-files *', 'git ls-tree *', 'git add *', 'git commit *']
+
+// These read-only commands write anywhere on disk with --output.
+const GIT_WRITES = ['diff', 'log', 'show'].flatMap((c) => [`git ${c} *--output*`, `git -C * ${c} *--output*`])
 
 const NO_ATTRIBUTION = JSON.stringify({ attribution: { commit: '', pr: '' } })
 
@@ -46,7 +49,7 @@ function agentArgs(config: Config, { worktree, resume, allowedCommands, repoName
     '--permission-mode', 'dontAsk',
     '--append-system-prompt', UNATTENDED,
     '--allowedTools', `Edit(/${worktree}/**)`, ...commands,
-    '--disallowedTools', 'Bash(git push *)', 'Bash(gh *)',
+    '--disallowedTools', 'Bash(git push *)', 'Bash(gh *)', ...GIT_WRITES.map((c) => `Bash(${c})`),
   ]
 }
 

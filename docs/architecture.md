@@ -93,6 +93,7 @@ The user's repos:
 Agents:
 
 - `--permission-mode dontAsk` with an explicit allow list: edits inside the worktree, local git commands and the repo's `allowedCommands`. Everything else is refused.
+- `git diff`, `git log` and `git show` are blocked with `--output`, which writes to any path. `git grep` is not allowed because `-O` starts a program.
 - `--setting-sources project` leaves out the user's own settings, which may allow far more. That also drops the user's hooks and commit attribution setting, so `--settings` turns attribution off again.
 - `--strict-mcp-config` starts no MCP servers, and `--max-budget-usd` caps each run.
 - An allowed test command runs code the agent can edit. The allow list does not contain that code.
